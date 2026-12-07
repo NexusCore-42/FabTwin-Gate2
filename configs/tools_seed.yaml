@@ -1,0 +1,65 @@
+# Realized instances, including an Etch clone with separate recipe qualification and durations.
+equipment:
+  - id: etch-four
+    archetype: cluster-etch
+    recipeIds: ["ETCH-R1"]
+    chambers: [{"id":{"value":"c1"},"capacity":1,"recipes":[{"recipeId":"ETCH-R1","setupDuration":{"microseconds":2},"processingDuration":{"microseconds":10}}]},{"id":{"value":"c2"},"capacity":1,"recipes":[{"recipeId":"ETCH-R1","setupDuration":{"microseconds":2},"processingDuration":{"microseconds":8}}]},{"id":{"value":"c3"},"capacity":1,"recipes":[{"recipeId":"ETCH-R1","setupDuration":{"microseconds":2},"processingDuration":{"microseconds":8}}]},{"id":{"value":"c4"},"capacity":1,"recipes":[{"recipeId":"ETCH-R1","setupDuration":{"microseconds":2},"processingDuration":{"microseconds":9}}]}]
+    loadPorts: [{"id":{"value":"etch-four-p1"},"accessMode":"Automatic"}]
+    robots: [{"id":{"value":"arm"},"endEffectors":1,"transferDuration":{"microseconds":2}}]
+    modules: []
+  - id: etch-clone
+    archetype: cluster-etch
+    recipeIds: ["ETCH-R2"]
+    chambers: [{"id":{"value":"c1"},"capacity":1,"recipes":[{"recipeId":"ETCH-R2","setupDuration":{"microseconds":2},"processingDuration":{"microseconds":13}}]},{"id":{"value":"c2"},"capacity":1,"recipes":[{"recipeId":"ETCH-R2","setupDuration":{"microseconds":2},"processingDuration":{"microseconds":15}}]},{"id":{"value":"c3"},"capacity":1,"recipes":[{"recipeId":"ETCH-R2","setupDuration":{"microseconds":2},"processingDuration":{"microseconds":13}}]},{"id":{"value":"c4"},"capacity":1,"recipes":[{"recipeId":"ETCH-R2","setupDuration":{"microseconds":2},"processingDuration":{"microseconds":14}}]}]
+    loadPorts: [{"id":{"value":"etch-clone-p1"},"accessMode":"Automatic"}]
+    robots: [{"id":{"value":"arm"},"endEffectors":1,"transferDuration":{"microseconds":2}}]
+    modules: []
+  - id: furnace
+    archetype: batch-furnace
+    recipeIds: ["OXIDE-R1"]
+    chambers: [{"id":{"value":"tube"},"capacity":12,"recipes":[{"recipeId":"OXIDE-R1","setupDuration":{"microseconds":2},"processingDuration":{"microseconds":10}}]}]
+    loadPorts: [{"id":{"value":"furnace-p1"},"accessMode":"Automatic"},{"id":{"value":"furnace-p2"},"accessMode":"Automatic"}]
+    robots: []
+    modules: []
+  - id: metro
+    archetype: sampling-metrology
+    recipeIds: ["MET-R1"]
+    chambers: [{"id":{"value":"qualification"},"capacity":1,"recipes":[{"recipeId":"MET-R1","setupDuration":{"microseconds":2},"processingDuration":{"microseconds":5}}]}]
+    loadPorts: [{"id":{"value":"metro-p1"},"accessMode":"Automatic"}]
+    robots: []
+    modules: [{"id":"stage","kind":"MetrologyStage","capacity":3}]
+  - id: inline
+    archetype: inline
+    recipeIds: ["INLINE-R1"]
+    chambers: [{"id":{"value":"station-one"},"capacity":1,"recipes":[{"recipeId":"INLINE-R1","setupDuration":{"microseconds":2},"processingDuration":{"microseconds":4}}]},{"id":{"value":"station-two"},"capacity":1,"recipes":[{"recipeId":"INLINE-R1","setupDuration":{"microseconds":2},"processingDuration":{"microseconds":4}}]}]
+    loadPorts: []
+    robots: []
+    modules: []
+  - id: cleaning
+    archetype: periodic-clean
+    recipeIds: ["CLEAN-R1"]
+    chambers: [{"id":{"value":"ch"},"capacity":1,"recipes":[{"recipeId":"CLEAN-R1","setupDuration":{"microseconds":2},"processingDuration":{"microseconds":5}}]}]
+    loadPorts: []
+    robots: [{"id":{"value":"arm"},"endEffectors":1,"transferDuration":{"microseconds":2}}]
+    modules: [{"id":"service-buffer","kind":"BufferSlot","capacity":1}]
+  - id: consumables
+    archetype: consumable-sensitive
+    recipeIds: ["CON-R1"]
+    chambers: [{"id":{"value":"ch"},"capacity":1,"recipes":[{"recipeId":"CON-R1","setupDuration":{"microseconds":2},"processingDuration":{"microseconds":5}}]}]
+    loadPorts: []
+    robots: [{"id":{"value":"arm"},"endEffectors":1,"transferDuration":{"microseconds":2}}]
+    modules: [{"id":"service-buffer","kind":"BufferSlot","capacity":1}]
+  - id: wet
+    archetype: wet-clean
+    recipeIds: ["WET-R1"]
+    chambers: [{"id":{"value":"station-one"},"capacity":1,"recipes":[{"recipeId":"WET-R1","setupDuration":{"microseconds":2},"processingDuration":{"microseconds":4},"phases":[{"name":"wash","duration":{"microseconds":2}},{"name":"rinse","duration":{"microseconds":1}},{"name":"dry","duration":{"microseconds":1}}]}]},{"id":{"value":"station-two"},"capacity":1,"recipes":[{"recipeId":"WET-R1","setupDuration":{"microseconds":2},"processingDuration":{"microseconds":4},"phases":[{"name":"wash","duration":{"microseconds":2}},{"name":"rinse","duration":{"microseconds":1}},{"name":"dry","duration":{"microseconds":1}}]}]}]
+    loadPorts: []
+    robots: []
+    modules: []
+  - id: litho
+    archetype: setup-sensitive
+    recipeIds: ["LITHO-R1","LITHO-R2"]
+    chambers: [{"id":{"value":"expose"},"capacity":1,"recipes":[{"recipeId":"LITHO-R1","setupDuration":{"microseconds":2},"processingDuration":{"microseconds":5}},{"recipeId":"LITHO-R2","setupDuration":{"microseconds":5},"processingDuration":{"microseconds":7}}]}]
+    loadPorts: []
+    robots: []
+    modules: []

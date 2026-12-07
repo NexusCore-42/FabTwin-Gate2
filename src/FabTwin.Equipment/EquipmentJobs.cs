@@ -1,0 +1,336 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+using FabTwin.Contracts;
+using FabTwin.Contracts.Gate2;
+
+namespace FabTwin.Equipment;
+
+public sealed record JobMaterial(WaferId Wafer, WaferLocation Origin);
+public sealed record ProcessJob(string Id, CarrierId Carrier, string RecipeId, ImmutableArray<JobMaterial> Material,
+    ProcessJobStatus Status, ImmutableArray<WaferId> Processed, string CreatedBy, string? ControlId = null);
+public sealed record ControlJob(string Id, CarrierId Carrier, ImmutableArray<string> ProcessJobs, ControlJobStatus Status,
+    string CreatedBy, string? StartedBy = null, string? Reason = null);
+public enum JobPhase { ChooseResources, Load, Process, Return, NextWafer }
+public sealed record JobExecution(string ControlId, int ProcessIndex, int WaferIndex, JobPhase Phase, long Version,
+    string? Operation = null, ChamberId? Chamber = null, RobotId? Robot = null);
+public sealed record EquipmentJobs(ImmutableArray<ProcessJob> ProcessJobs, ImmutableArray<ControlJob> ControlJobs,
+    JobExecution? Active, long Revision)
+{
+    public static string Key(EquipmentId equipment) => $"device-jobs/{equipment.Value}";
+    public static EquipmentJobs Empty { get; } = new([], [], null, 0);
+}
+
+public sealed partial class EquipmentModule
+{
+    internal const string AdvanceJobCommand = "equipment.advance-job";
+    internal const string JobCreatedFact = "DeviceJobCreated";
+    internal const string JobChangedFact = "DeviceJobChanged";
+    internal const string JobWorkAbortedFact = "DeviceJobWorkAborted";
+    private sealed record AdvanceJob(EquipmentId Equipment, string ControlId, long Version);
+
+    private EquipmentResponse? TryExchangeJob(EquipmentRequest request, EquipmentState equipment,
+        IReadView view, ITransitionDraft draft)
+    {
+        var ledger = ReadJobs(view, request.Equipment);
+        return request.Service switch
+        {
+            EquipmentServices.CreateProcessJob => CreateProcess(CanonicalJson.Deserialize<CreateProcessJob>(request.Payload)),
+            EquipmentServices.CreateControlJob => CreateControl(CanonicalJson.Deserialize<CreateControlJob>(request.Payload)),
+            EquipmentServices.StartControlJob => StartControl(CanonicalJson.Deserialize<ControlJobRequest>(request.Payload)),
+            EquipmentServices.AbortControlJob => AbortControl(CanonicalJson.Deserialize<ControlJobRequest>(request.Payload)),
+            EquipmentServices.ReadControlJob => ReadControl(CanonicalJson.Deserialize<ControlJobRequest>(request.Payload)),
+            _ => null
+        };
+
+        EquipmentResponse CreateProcess(CreateProcessJob job)
+        {
+            if (!HasNewJobId(ledger, job.JobId) || string.IsNullOrWhiteSpace(job.RecipeId) ||
+                job.Wafers.IsDefaultOrEmpty || job.Wafers.Distinct().Count() != job.Wafers.Length)
+                return Reject("Invalid or duplicate process job.");
+            if (!equipment.Chambers.Any(chamber => FindRecipe(chamber, job.RecipeId) is not null))
+                return Reject("Recipe does not match equipment and chamber capabilities.");
+            if (_recipeValidator?.Validate(view, request.Equipment, job.RecipeId) is { } reason)
+                return Reject(reason);
+            var material = _material.Read(view);
+            if (!HasVerifiedCarrier(equipment, view, material, job.Carrier))
+                return Reject("Process material requires a verified carrier with access at a ready port.");
+            var scope = job.Wafers.Select(material.FindWafer).ToArray();
+            if (scope.Any(wafer => wafer is null || wafer.Location.Kind != WaferLocationKind.CarrierSlot ||
+                wafer.Location.Owner != job.Carrier.Value))
+                return Reject("Process material does not match the carrier slot map.");
+            var process = new ProcessJob(job.JobId, job.Carrier, job.RecipeId,
+                [.. scope.Select(wafer => new JobMaterial(wafer!.Id, wafer.Location))], ProcessJobStatus.Created, [], request.RequestId);
+            ChangeJobs(view, draft, request.Equipment, ledger with { ProcessJobs = ledger.ProcessJobs.Add(process) }, JobCreatedFact);
+            return new(request.RequestId, true, null);
+        }
+
+        EquipmentResponse CreateControl(CreateControlJob job)
+        {
+            if (!HasNewJobId(ledger, job.JobId) || job.ProcessJobs.IsDefaultOrEmpty ||
+                job.ProcessJobs.Distinct(StringComparer.Ordinal).Count() != job.ProcessJobs.Length)
+                return Reject("Invalid or duplicate control job.");
+            if (!HasVerifiedCarrier(equipment, view, _material.Read(view), job.Carrier))
+                return Reject("Control job requires a verified carrier with access at a ready port.");
+            var children = job.ProcessJobs.Select(id => ledger.ProcessJobs.SingleOrDefault(item => item.Id == id)).ToArray();
+            if (children.Any(child => child is not { Status: ProcessJobStatus.Created, ControlId: null } || child.Carrier != job.Carrier))
+                return Reject("All process jobs must be unassigned and use the selected carrier.");
+            var control = new ControlJob(job.JobId, job.Carrier, job.ProcessJobs, ControlJobStatus.Queued, request.RequestId);
+            var revised = ledger with
+            {
+                ProcessJobs = [.. ledger.ProcessJobs.Select(item => job.ProcessJobs.Contains(item.Id)
+                    ? item with { ControlId = job.JobId, Status = ProcessJobStatus.Queued } : item)],
+                ControlJobs = ledger.ControlJobs.Add(control)
+            };
+            revised = ChangeJobs(view, draft, request.Equipment, revised, JobCreatedFact, control);
+            return Accepted(revised, control);
+        }
+
+        EquipmentResponse StartControl(ControlJobRequest job)
+        {
+            var control = ledger.ControlJobs.FirstOrDefault(item => item.Status == ControlJobStatus.Queued);
+            if (ledger.Active is not null || control is null || control.Id != job.JobId || !equipment.CanAcceptWork ||
+                equipment.Chambers.Any(item => item.Work is not null) || equipment.Robots.Any(item => item.Transfer is not null) ||
+                equipment.Control != EquipmentControl.Remote || IsSpecialBusy(ReadBehavior(view, request.Equipment)) ||
+                !HasVerifiedCarrier(equipment, view, _material.Read(view), control.Carrier))
+                return Reject("Only the head of the queue may start on an idle, ready device with verified material.");
+            var active = new JobExecution(control.Id, 0, 0, JobPhase.ChooseResources, 1);
+            var running = control with { Status = ControlJobStatus.Running, StartedBy = request.RequestId };
+            var revised = ledger with { Active = active, ControlJobs = ledger.ControlJobs.Replace(control, running) };
+            revised = ChangeJobs(view, draft, request.Equipment, revised, JobChangedFact, running);
+            ScheduleJob(draft, request.Equipment, active, view.Now);
+            return Accepted(revised, running);
+        }
+
+        EquipmentResponse AbortControl(ControlJobRequest job)
+        {
+            var control = ledger.ControlJobs.SingleOrDefault(item => item.Id == job.JobId);
+            if (control?.Status is not (ControlJobStatus.Queued or ControlJobStatus.Running))
+                return Reject("Only a queued or running control job can be aborted.");
+            if (ledger.Active is { } active && active.ControlId == control.Id)
+            {
+                var chamber = equipment.Chambers.SingleOrDefault(item => item.Definition.Id == active.Chamber);
+                if (chamber?.Work is { } work && work.OperationId == active.Operation)
+                    AbortChamberWork(draft, request.Equipment, chamber);
+            }
+            var revised = EndJob(view, draft, request.Equipment, ledger, control, ControlJobStatus.Aborted, "Host abort.");
+            return Accepted(revised, revised.ControlJobs.Single(item => item.Id == control.Id));
+        }
+
+        EquipmentResponse ReadControl(ControlJobRequest job) =>
+            ledger.ControlJobs.SingleOrDefault(item => item.Id == job.JobId) is { } control
+                ? Accepted(ledger, control) : Reject("Unknown control job.");
+
+        EquipmentResponse Accepted(EquipmentJobs state, ControlJob control) => new(request.RequestId, true, null,
+            new EquipmentNotification(request.RequestId, Job: ObserveJob(request.Equipment, state, control)));
+        EquipmentResponse Reject(string reason) => new(request.RequestId, false, reason);
+    }
+
+    private void PlanJobStep(CommandEnvelope command, AdvanceJob tick, IReadView view, ITransitionDraft draft)
+    {
+        var ledger = ReadJobs(view, tick.Equipment);
+        if (command.CausationId is null || ledger.Active is not { } active ||
+            active.ControlId != tick.ControlId || active.Version != tick.Version)
+            return;
+        var control = ledger.ControlJobs.Single(item => item.Id == active.ControlId);
+        var process = ledger.ProcessJobs.Single(item => item.Id == control.ProcessJobs[active.ProcessIndex]);
+        var scope = process.Material[active.WaferIndex];
+        if (Read(view, tick.Equipment) is not { } tool || !tool.CanAcceptWork || tool.Control != EquipmentControl.Remote)
+        {
+            Fail("The device cannot continue the job.");
+            return;
+        }
+
+        var material = _material.Read(view);
+        var chamber = tool.Chambers.SingleOrDefault(item => item.Definition.Id == active.Chamber);
+        var robot = tool.Robots.SingleOrDefault(item => item.Definition.Id == active.Robot);
+        if (active.Phase == JobPhase.ChooseResources)
+        {
+            chamber = tool.Chambers.FirstOrDefault(item => item.IsUsable && item.Work is null && HasProcessCapacity(tool, item, view) &&
+                FindRecipe(item, process.RecipeId) is not null && !material.Wafers.Any(wafer =>
+                    IsChamberLocation(wafer.Location, tick.Equipment, item.Definition.Id)));
+            robot = tool.Robots.FirstOrDefault(item => item.Transfer is null);
+            string? validationError = _recipeValidator?.Validate(view, tick.Equipment, process.RecipeId);
+            if (validationError is not null || chamber is null || robot is null ||
+                !HasVerifiedCarrier(tool, view, material, process.Carrier) || material.FindWafer(scope.Wafer)?.Location != scope.Origin)
+            {
+                Fail(validationError ?? "No qualified resources or accessible process material.");
+                return;
+            }
+
+            var running = process with { Status = ProcessJobStatus.Running };
+            ledger = ledger with { ProcessJobs = ledger.ProcessJobs.Replace(process, running) };
+            active = active with { Chamber = chamber.Definition.Id, Robot = robot.Definition.Id };
+            if (chamber.Setup != ChamberSetup.Ready || chamber.CurrentRecipe != process.RecipeId)
+            {
+                Setup(command, new SetupChamber(tick.Equipment, chamber.Definition.Id, process.RecipeId), view, draft);
+                Await(JobPhase.Load);
+                return;
+            }
+        }
+        if (chamber is null || robot is null || !chamber.IsUsable)
+        {
+            Fail("The assigned chamber or robot cannot continue the job.");
+            return;
+        }
+
+        var location = new WaferLocation(WaferLocationKind.ChamberSlot, tick.Equipment.Value, chamber.Definition.Id.Value, 1);
+        var effector = new WaferLocation(WaferLocationKind.RobotEndEffector, tick.Equipment.Value, robot.Definition.Id.Value, 1);
+        switch (active.Phase)
+        {
+            case JobPhase.ChooseResources:
+            case JobPhase.Load:
+                if (robot.Transfer is not null || material.FindWafer(scope.Wafer)?.Location != scope.Origin ||
+                    !HasVerifiedCarrier(tool, view, material, process.Carrier) || !Available(location) || !Available(effector))
+                {
+                    Fail("Wafer could not be loaded into the assigned chamber.");
+                    return;
+                }
+                BeginTransfer(command, new TransferWafer(tick.Equipment, robot.Definition.Id, 1, scope.Wafer, scope.Origin, location), view, draft);
+                Await(JobPhase.Process);
+                return;
+            case JobPhase.Process:
+                if (chamber.Work is not null || chamber.Setup != ChamberSetup.Ready || chamber.CurrentRecipe != process.RecipeId ||
+                    !HasProcessCapacity(tool, chamber, view) ||
+                    material.FindWafer(scope.Wafer)?.Location != location)
+                {
+                    Fail("The assigned wafer and recipe are no longer ready.");
+                    return;
+                }
+                Start(command, new StartProcessing(tick.Equipment, chamber.Definition.Id, process.RecipeId, [scope.Wafer]), view, draft);
+                Await(JobPhase.Return);
+                return;
+            case JobPhase.Return:
+                if (robot.Transfer is not null || material.FindWafer(scope.Wafer)?.Location != location ||
+                    !Available(scope.Origin) || !Available(effector) || !CanHandleLocation(tool, material, scope.Origin))
+                {
+                    Fail("The processed wafer cannot return to its original slot.");
+                    return;
+                }
+                BeginTransfer(command, new TransferWafer(tick.Equipment, robot.Definition.Id, 1, scope.Wafer, location, scope.Origin), view, draft);
+                Await(JobPhase.NextWafer);
+                return;
+            case JobPhase.NextWafer:
+                if (material.FindWafer(scope.Wafer)?.Location != scope.Origin || !process.Processed.Contains(scope.Wafer))
+                {
+                    Fail("Wafer return or confirmed process completion is missing.");
+                    return;
+                }
+                if (active.WaferIndex + 1 < process.Material.Length)
+                {
+                    Next(active.ProcessIndex, active.WaferIndex + 1);
+                    return;
+                }
+                ledger = ledger with { ProcessJobs = ledger.ProcessJobs.Replace(process, process with { Status = ProcessJobStatus.Completed }) };
+                if (active.ProcessIndex + 1 < control.ProcessJobs.Length)
+                    Next(active.ProcessIndex + 1, 0);
+                else
+                    EndJob(view, draft, tick.Equipment, ledger, control, ControlJobStatus.Completed, null);
+                return;
+        }
+
+        bool Available(WaferLocation destination) => !material.Wafers.Any(wafer => wafer.Location == destination) &&
+            !material.WaferReservations.Any(reservation => reservation.Destination == destination);
+        void Fail(string reason) => EndJob(view, draft, tick.Equipment, ledger, control, ControlJobStatus.Failed, reason);
+        void Await(JobPhase next) => ChangeJobs(view, draft, tick.Equipment,
+            ledger with { Active = active with { Phase = next, Operation = command.CommandId, Version = checked(active.Version + 1) } },
+            JobChangedFact, control);
+        void Next(int processIndex, int waferIndex)
+        {
+            var next = new JobExecution(control.Id, processIndex, waferIndex, JobPhase.ChooseResources, checked(active.Version + 1));
+            ChangeJobs(view, draft, tick.Equipment, ledger with { Active = next }, JobChangedFact, control);
+            ScheduleJob(draft, tick.Equipment, next, view.Now);
+        }
+    }
+
+    private void ContinueJob(IReadView view, ITransitionDraft draft, EquipmentId equipment, string operation,
+        ImmutableArray<WaferId> processed)
+    {
+        var ledger = ReadJobs(view, equipment);
+        if (ledger.Active is not { } active || active.Operation != operation)
+            return;
+        if (!processed.IsEmpty)
+        {
+            var control = ledger.ControlJobs.Single(item => item.Id == active.ControlId);
+            var process = ledger.ProcessJobs.Single(item => item.Id == control.ProcessJobs[active.ProcessIndex]);
+            var updated = process with { Processed = process.Processed.AddRange(processed) };
+            ChangeJobs(view, draft, equipment, ledger with { ProcessJobs = ledger.ProcessJobs.Replace(process, updated) },
+                JobChangedFact, control);
+        }
+        ScheduleJob(draft, equipment, active, view.Now);
+    }
+
+    private static void ScheduleJob(ITransitionDraft draft, EquipmentId equipment, JobExecution active, SimTime now) =>
+        Schedule(draft, AdvanceJobCommand, equipment, new AdvanceJob(equipment, active.ControlId, active.Version), now);
+
+    private bool HasVerifiedCarrier(EquipmentState equipment, IReadView view, MaterialState material, CarrierId carrier)
+    {
+        if (material.FindCarrier(carrier) is not { Location.Kind: CarrierLocationKind.LoadPort } physical)
+            return false;
+        var port = new LoadPortId(physical.Location.Owner);
+        return PortIsReady(equipment, port) && CurrentVerification(view, equipment.Definition.Id, port, material, carrier) is
+            { CarrierVerified: true, SlotMapVerified: true, AccessGranted: true };
+    }
+
+    private static bool HasNewJobId(EquipmentJobs ledger, string value) => !string.IsNullOrWhiteSpace(value) &&
+        ledger.ControlJobs.All(item => item.Id != value) && ledger.ProcessJobs.All(item => item.Id != value);
+
+    internal static EquipmentJobs ReadJobs(IReadView view, EquipmentId equipment) =>
+        view.Get(EquipmentJobs.Key(equipment)) is { } value ? CanonicalJson.Deserialize<EquipmentJobs>(value) : EquipmentJobs.Empty;
+
+    private static bool HoldsCarrier(IReadView view, EquipmentId equipment, CarrierId carrier) =>
+        SpecialHoldsCarrier(ReadBehavior(view, equipment), carrier) ||
+        ReadJobs(view, equipment).ControlJobs.Any(job => job.Carrier == carrier &&
+            job.Status is ControlJobStatus.Queued or ControlJobStatus.Running);
+
+    private static bool JobAllowsWork(CommandEnvelope command, EquipmentId equipment, IReadView view, ITransitionDraft draft)
+    {
+        if (!IsSpecialBusy(ReadBehavior(view, equipment)) &&
+            (command.Type == AdvanceJobCommand || ReadJobs(view, equipment).Active is null))
+            return true;
+        draft.Reject("An active job, batch or metrology run owns the device's work resources.");
+        return false;
+    }
+
+    private EquipmentJobs ChangeJobs(IReadView view, ITransitionDraft draft, EquipmentId equipment, EquipmentJobs ledger,
+        string fact, ControlJob? control = null)
+    {
+        ledger = ledger with { Revision = checked(ledger.Revision + 1) };
+        Publish(draft, fact, equipment, ledger);
+        if (control is not null)
+        {
+            var observation = ObserveJob(equipment, ledger, control);
+            var id = FormattableString.Invariant($"job/{equipment.Value.Length}/{equipment.Value}/{ledger.Revision}");
+            _reportPublisher?.StageReport(view, draft, new EquipmentNotification(id, Job: observation));
+        }
+        return ledger;
+    }
+
+    private EquipmentJobs EndJob(IReadView view, ITransitionDraft draft, EquipmentId equipment, EquipmentJobs ledger,
+        ControlJob control, ControlJobStatus status, string? reason)
+    {
+        var updated = control with { Status = status, Reason = reason };
+        var endProcess = status == ControlJobStatus.Aborted ? ProcessJobStatus.Aborted : ProcessJobStatus.Failed;
+        return ChangeJobs(view, draft, equipment, ledger with
+        {
+            ControlJobs = ledger.ControlJobs.Replace(control, updated),
+            Active = ledger.Active?.ControlId == control.Id ? null : ledger.Active,
+            ProcessJobs = [.. ledger.ProcessJobs.Select(item => item.ControlId == control.Id && item.Status != ProcessJobStatus.Completed
+                ? item with { Status = endProcess } : item)]
+        }, JobChangedFact, updated);
+    }
+
+    private static JobObservation ObserveJob(EquipmentId equipment, EquipmentJobs ledger, ControlJob job) =>
+        new(equipment, job.Id, job.Status, job.Carrier, [.. job.ProcessJobs.Select(id =>
+        {
+            var process = ledger.ProcessJobs.Single(item => item.Id == id);
+            return new ProcessJobObservation(process.Id, process.Status, process.Carrier, process.RecipeId,
+                [.. process.Material.Select(item => item.Wafer)], process.Processed);
+        })], job.Reason, ledger.Revision);
+
+    private static void AbortChamberWork(ITransitionDraft draft, EquipmentId equipment, ChamberState chamber) =>
+        PublishChamber(draft, JobWorkAbortedFact, equipment, chamber with
+        {
+            Processing = ChamberProcessing.Idle, Work = null,
+            Setup = chamber.Work?.Kind == ChamberWorkKind.Setup ? ChamberSetup.Interrupted : chamber.Setup
+        });
+}

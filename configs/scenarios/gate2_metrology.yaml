@@ -1,0 +1,40 @@
+# Only slots 2 and 12 execute metrology. Slots 5 and 21 remain in the FOUP.
+schemaVersion: 2
+seed: 928
+untilMicroseconds: 35
+archetypesFile: ../archetypes.yaml
+toolsFile: ../tools_seed.yaml
+carrierPositions:
+  - kind: LoadPort
+    owner: metro-p1
+    slot: 1
+carriers:
+  - id: metrology-foup
+    capacity: 25
+    kind: LoadPort
+    owner: metro-p1
+    slot: 1
+wafers:
+  - id: slot-2
+    kind: CarrierSlot
+    owner: metrology-foup
+    slot: 2
+  - id: slot-5
+    kind: CarrierSlot
+    owner: metrology-foup
+    slot: 5
+  - id: slot-12
+    kind: CarrierSlot
+    owner: metrology-foup
+    slot: 12
+  - id: slot-21
+    kind: CarrierSlot
+    owner: metrology-foup
+    slot: 21
+commands:
+  - id: sample
+    atMicroseconds: 4
+    phase: domain
+    type: equipment.metrology.sample
+    target: metro
+    payload: {"equipment":{"value":"metro"},"runId":"sample-one","carrier":{"value":"metrology-foup"},"slots":[12,2]}

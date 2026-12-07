@@ -1,0 +1,18 @@
+# Reusable behavior combinations. Equipment IDs and resource geometry are supplied separately.
+archetypes:
+  - id: inline
+    behavior: {"kinds":["InlineProcessing"]}
+  - id: cluster-etch
+    behavior: {"kinds":["ClusterTool","SetupSensitive"]}
+  - id: periodic-clean
+    behavior: {"kinds":["PeriodicClean"],"cleanEvery":2,"serviceDuration":{"microseconds":5}}
+  - id: batch-furnace
+    behavior: {"kinds":["BatchFurnace","SetupSensitive"],"batch":{"carrierCapacity":2,"wait":{"microseconds":8},"allowPartial":true}}
+  - id: consumable-sensitive
+    behavior: {"kinds":["ConsumableSensitive"],"consumableLife":2,"serviceDuration":{"microseconds":6}}
+  - id: wet-clean
+    behavior: {"kinds":["WetClean"],"sharedProcessCapacity":1}
+  - id: setup-sensitive
+    behavior: {"kinds":["SetupSensitive"]}
+  - id: sampling-metrology
+    behavior: {"kinds":["SamplingMetrology"],"metrology":{"module":"stage","type":"FilmThickness","baseValue":50,"slotIncrement":0.1,"unit":"nm","duration":{"microseconds":5}}}

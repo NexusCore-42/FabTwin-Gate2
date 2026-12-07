@@ -1,0 +1,66 @@
+# Two carriers form a full batch. A later single carrier executes at the timeout under the partial policy.
+schemaVersion: 2
+seed: 928
+untilMicroseconds: 65
+archetypesFile: ../archetypes.yaml
+toolsFile: ../tools_seed.yaml
+carrierPositions:
+  - kind: LoadPort
+    owner: furnace-p1
+    slot: 1
+  - kind: LoadPort
+    owner: furnace-p2
+    slot: 1
+carriers:
+  - id: furnace-left
+    capacity: 5
+    kind: LoadPort
+    owner: furnace-p1
+    slot: 1
+  - id: furnace-right
+    capacity: 12
+    kind: LoadPort
+    owner: furnace-p2
+    slot: 1
+wafers:
+  - id: left-1
+    kind: CarrierSlot
+    owner: furnace-left
+    slot: 1
+  - id: left-4
+    kind: CarrierSlot
+    owner: furnace-left
+    slot: 4
+  - id: right-8
+    kind: CarrierSlot
+    owner: furnace-right
+    slot: 8
+  - id: right-12
+    kind: CarrierSlot
+    owner: furnace-right
+    slot: 12
+commands:
+  - id: condition-tube
+    atMicroseconds: 1
+    phase: domain
+    type: equipment.setup
+    target: furnace
+    payload: {"equipment":{"value":"furnace"},"chamber":{"value":"tube"},"recipeId":"OXIDE-R1"}
+  - id: join-5
+    atMicroseconds: 5
+    phase: domain
+    type: equipment.batch.join
+    target: furnace
+    payload: {"equipment":{"value":"furnace"},"batchId":"two-carriers","chamber":{"value":"tube"},"recipeId":"OXIDE-R1","carrier":{"value":"furnace-left"}}
+  - id: join-7
+    atMicroseconds: 7
+    phase: domain
+    type: equipment.batch.join
+    target: furnace
+    payload: {"equipment":{"value":"furnace"},"batchId":"two-carriers","chamber":{"value":"tube"},"recipeId":"OXIDE-R1","carrier":{"value":"furnace-right"}}
+  - id: join-24
+    atMicroseconds: 24
+    phase: domain
+    type: equipment.batch.join
+    target: furnace
+    payload: {"equipment":{"value":"furnace"},"batchId":"partial","chamber":{"value":"tube"},"recipeId":"OXIDE-R1","carrier":{"value":"furnace-left"}}

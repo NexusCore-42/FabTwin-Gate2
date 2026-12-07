@@ -1,0 +1,82 @@
+# Four-chamber cluster loses one chamber while an independent chamber continues production.
+schemaVersion: 2
+seed: 928
+untilMicroseconds: 36
+archetypesFile: ../archetypes.yaml
+toolsFile: ../tools_seed.yaml
+wafers:
+  - id: interrupted
+    kind: ChamberSlot
+    owner: etch-four
+    position: c1
+    slot: 1
+  - id: before-fault
+    kind: ChamberSlot
+    owner: etch-four
+    position: c2
+    slot: 1
+  - id: after-fault
+    kind: ChamberSlot
+    owner: etch-four
+    position: c3
+    slot: 1
+  - id: clone-wafer
+    kind: ChamberSlot
+    owner: etch-clone
+    position: c1
+    slot: 1
+commands:
+  - id: condition-1
+    atMicroseconds: 1
+    phase: domain
+    type: equipment.setup
+    target: etch-four
+    payload: {"equipment":{"value":"etch-four"},"chamber":{"value":"c1"},"recipeId":"ETCH-R1"}
+  - id: condition-2
+    atMicroseconds: 1
+    phase: domain
+    type: equipment.setup
+    target: etch-four
+    payload: {"equipment":{"value":"etch-four"},"chamber":{"value":"c2"},"recipeId":"ETCH-R1"}
+  - id: condition-3
+    atMicroseconds: 1
+    phase: domain
+    type: equipment.setup
+    target: etch-four
+    payload: {"equipment":{"value":"etch-four"},"chamber":{"value":"c3"},"recipeId":"ETCH-R1"}
+  - id: condition-clone
+    atMicroseconds: 1
+    phase: domain
+    type: equipment.setup
+    target: etch-clone
+    payload: {"equipment":{"value":"etch-clone"},"chamber":{"value":"c1"},"recipeId":"ETCH-R2"}
+  - id: baseline
+    atMicroseconds: 4
+    phase: domain
+    type: equipment.start
+    target: etch-four
+    payload: {"equipment":{"value":"etch-four"},"chamber":{"value":"c2"},"recipeId":"ETCH-R1","wafers":[{"value":"before-fault"}]}
+  - id: interrupted-process
+    atMicroseconds: 10
+    phase: domain
+    type: equipment.start
+    target: etch-four
+    payload: {"equipment":{"value":"etch-four"},"chamber":{"value":"c1"},"recipeId":"ETCH-R1","wafers":[{"value":"interrupted"}]}
+  - id: clone-process
+    atMicroseconds: 4
+    phase: domain
+    type: equipment.start
+    target: etch-clone
+    payload: {"equipment":{"value":"etch-clone"},"chamber":{"value":"c1"},"recipeId":"ETCH-R2","wafers":[{"value":"clone-wafer"}]}
+  - id: fault-c1
+    atMicroseconds: 14
+    phase: availability
+    type: equipment.fault
+    target: etch-four
+    payload: {"equipment":{"value":"etch-four"},"chamber":{"value":"c1"},"cause":"synthetic-fault"}
+  - id: degraded-process
+    atMicroseconds: 15
+    phase: domain
+    type: equipment.start
+    target: etch-four
+    payload: {"equipment":{"value":"etch-four"},"chamber":{"value":"c3"},"recipeId":"ETCH-R1","wafers":[{"value":"after-fault"}]}

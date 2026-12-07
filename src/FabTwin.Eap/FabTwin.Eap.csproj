@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../FabTwin.Contracts/FabTwin.Contracts.csproj" />
+  </ItemGroup>
+</Project>

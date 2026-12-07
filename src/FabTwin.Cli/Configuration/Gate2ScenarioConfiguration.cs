@@ -1,0 +1,372 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using FabTwin.Amhs;
+using FabTwin.Contracts;
+using FabTwin.Contracts.Gate2;
+using FabTwin.Eap;
+using FabTwin.Equipment;
+using static FabTwin.Cli.Configuration.ScenarioConfiguration;
+
+namespace FabTwin.Cli.Configuration;
+
+public sealed record Gate2ScenarioConfiguration(
+    ulong Seed,
+    long UntilMicroseconds,
+    int MaxEventsPerTime,
+    int MaxDelta,
+    ImmutableArray<EquipmentDefinition> Equipment,
+    MaterialSeed Material,
+    ImmutableArray<CommandEnvelope> Commands,
+    AmhsDefinition? Amhs = null,
+    EapLink? Eap = null,
+    ImmutableArray<string>? RecipeCatalog = null)
+{
+    private static readonly string[] Sections = ["equipment", "carrierPositions", "carriers", "wafers", "commands", "amhs", "eap", "recipes", "archetypes"];
+
+    public static Gate2ScenarioConfiguration Load(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        var source = Path.GetFullPath(path);
+        return Parse(ReadFile(source), reference => ReadFile(Path.GetFullPath(reference, Path.GetDirectoryName(source)!)));
+
+        static string ReadFile(string file) => File.ReadAllText(file, new UTF8Encoding(false, true));
+    }
+
+    public static Gate2ScenarioConfiguration Parse(string yaml) => Parse(yaml, null);
+
+    private static Gate2ScenarioConfiguration Parse(string yaml, Func<string, string>? loadReference)
+    {
+        ArgumentNullException.ThrowIfNull(yaml);
+        var (scalars, sections) = ReadDocument(yaml);
+        var schema = Required(scalars, "schemaVersion");
+        if (ReadNonnegativeInt64(schema, "schemaVersion") != 2)
+            throw new ScenarioConfigurationException("Gate 2 requires schemaVersion 2.", schema.Line);
+        var seed = Required(scalars, "seed");
+        if (!ulong.TryParse(StripPlainComment(seed.Text), NumberStyles.None, CultureInfo.InvariantCulture, out var seedValue))
+            throw new ScenarioConfigurationException("seed must be a decimal unsigned 64-bit integer.", seed.Line);
+
+        var archetypes = ReadSection(sections, "archetypes").Concat(ReadReference("archetypesFile", "archetypes")).Select(row =>
+        {
+            CheckFields(row, "id", "behavior");
+            return (Id: Text(row, "id"), Behavior: Flow<EquipmentBehavior>(row, "behavior"));
+        }).ToArray();
+        EnsureUnique(archetypes.Select(item => item.Id), "behavior profile");
+        var profiles = archetypes.ToDictionary(item => item.Id, item => item.Behavior, StringComparer.Ordinal);
+        var equipment = ReadSection(sections, "equipment").Concat(ReadReference("toolsFile", "equipment"))
+            .Select(row => ParseEquipment(row, profiles)).ToImmutableArray();
+        if (equipment.IsEmpty)
+            throw new ScenarioConfigurationException("Gate 2 requires at least one equipment configuration.");
+        EnsureUnique(equipment.Select(item => item.Id.Value), "equipment");
+        EnsureUnique(equipment.SelectMany(item => item.LoadPorts.Select(port => port.Id.Value)), "load port");
+        var recipes = ReadSection(sections, "recipes").Select(row =>
+        {
+            CheckFields(row, "id");
+            return Text(row, "id");
+        }).ToImmutableArray();
+        EnsureUnique(recipes, "recipe catalog entry");
+        if (!recipes.IsEmpty && equipment.SelectMany(tool => tool.RecipeIds).Any(id => !recipes.Contains(id, StringComparer.Ordinal)))
+            throw new ScenarioConfigurationException("Equipment recipe capabilities must reference the declared recipe catalog.");
+
+        var carrierPositions = ReadSection(sections, "carrierPositions").Select(ParseCarrierPosition).ToImmutableArray();
+        var carriers = ReadSection(sections, "carriers").Select(ParseCarrier).ToImmutableArray();
+        var wafers = ReadSection(sections, "wafers").Select(ParseWafer).ToImmutableArray();
+        var commands = ReadSection(sections, "commands").Select(ParseCommand).ToImmutableArray();
+        EnsureUnique(carriers.Select(item => item.Id.Value), "carrier");
+        EnsureUnique(wafers.Select(item => item.Id.Value), "wafer");
+        EnsureUnique(commands.Select(item => item.CommandId), "command");
+
+        var positions = BuildEquipmentPositions(equipment);
+        if (carrierPositions.Distinct().Count() != carrierPositions.Length)
+            throw new ScenarioConfigurationException("Carrier positions must be unique.");
+
+        var legalCarrierPositions = carrierPositions.ToHashSet();
+        if (carrierPositions.Any(position => position.Kind == CarrierLocationKind.LoadPort &&
+            (position.Slot != 1 || !equipment.Any(tool => tool.LoadPorts.Any(port => port.Id.Value == position.Owner)))))
+            throw new ScenarioConfigurationException("A load port carrier position must reference a configured equipment port with slot 1.");
+        var amhsRows = ReadSection(sections, "amhs");
+        if (amhsRows.Count > 1)
+            throw new ScenarioConfigurationException("Gate 2 accepts a single AMHS ring configuration.");
+        AmhsDefinition? amhs = null;
+        if (amhsRows.Count == 1)
+        {
+            var row = amhsRows[0];
+            CheckFields(row, "definition");
+            amhs = Flow<AmhsDefinition>(row, "definition");
+            if (AmhsModule.Validate(amhs) is { } reason)
+                throw new ScenarioConfigurationException(reason, row.Line);
+            if (!legalCarrierPositions.Contains(new CarrierLocation(CarrierLocationKind.Oht, amhs.VehicleId, 1)) ||
+                amhs.Endpoints.Any(endpoint => !legalCarrierPositions.Contains(endpoint.Location) ||
+                    endpoint.Port is { } target && !equipment.Any(tool => tool.Id == target.Equipment &&
+                        tool.LoadPorts.Any(port => port.Id == target.Port))))
+                throw new ScenarioConfigurationException("AMHS endpoints or vehicle slots are not declared in the scenario.");
+        }
+        var occupiedCarrierPositions = new HashSet<CarrierLocation>();
+        var carrierById = carriers.ToDictionary(item => item.Id.Value, StringComparer.Ordinal);
+        foreach (var carrier in carriers)
+        {
+            if (!legalCarrierPositions.Contains(carrier.Location) || !occupiedCarrierPositions.Add(carrier.Location))
+                throw new ScenarioConfigurationException($"Carrier '{carrier.Id.Value}' must begin in a unique configured position.");
+        }
+
+        var occupiedWaferPositions = new HashSet<WaferLocation>();
+        var legalEquipmentPositions = positions.ToHashSet();
+        foreach (var wafer in wafers)
+        {
+            var location = wafer.Location;
+            bool valid = location.Kind == WaferLocationKind.CarrierSlot
+                ? location.Position.Length == 0 && carrierById.TryGetValue(location.Owner, out var carrier)
+                    && location.Slot <= carrier.Capacity
+                : legalEquipmentPositions.Contains(location);
+            if (!valid || !occupiedWaferPositions.Add(location))
+                throw new ScenarioConfigurationException($"Wafer '{wafer.Id.Value}' must begin in a unique valid slot.");
+        }
+
+        return new Gate2ScenarioConfiguration(
+            seedValue,
+            ReadNonnegativeInt64(Required(scalars, "untilMicroseconds"), "untilMicroseconds"),
+            ReadLimit(scalars, "maxEventsPerTime", DefaultMaxEventsPerTime, minimum: 1),
+            ReadLimit(scalars, "maxDelta", DefaultMaxDelta, minimum: 0),
+            equipment,
+            new MaterialSeed(carriers, wafers, positions, carrierPositions),
+            commands,
+            amhs,
+            ParseEap(ReadSection(sections, "eap")),
+            recipes.IsEmpty ? null : recipes);
+
+        IReadOnlyList<Row> ReadReference(string field, string section)
+        {
+            if (!scalars.TryGetValue(field, out var value))
+                return [];
+            if (loadReference is null)
+                throw new ScenarioConfigurationException($"A {field} reference requires a scenario file path.", value.Line);
+            var (referenceScalars, referenceSections) = ReadDocument(loadReference(ReadString(value)));
+            if (referenceScalars.Count != 0 || referenceSections.Count != 1 || !referenceSections.TryGetValue(section, out var rows))
+                throw new ScenarioConfigurationException($"The referenced file must contain only the {section} section.", value.Line);
+            return rows;
+        }
+    }
+
+    private static EapLink? ParseEap(IReadOnlyList<Row> rows)
+    {
+        if (rows.Count == 0)
+            return null;
+        if (rows.Count != 1)
+            throw new ScenarioConfigurationException("Gate 2 accepts a single EAP link.");
+        var row = rows[0];
+        CheckFields(row, "definition");
+        var link = Flow<EapLink>(row, "definition");
+        if (link.Timeout.Microseconds == 0)
+            throw new ScenarioConfigurationException("The EAP link timeout must be positive.", row.Line);
+        return link;
+    }
+
+    private static EquipmentDefinition ParseEquipment(Row row, IReadOnlyDictionary<string, EquipmentBehavior> profiles)
+    {
+        CheckFields(row, "id", "chambers", "loadPorts", "robots", "modules", "recipeIds", "archetype");
+        EquipmentBehavior? behavior = null;
+        if (row.Fields.TryGetValue("archetype", out var profile) && !profiles.TryGetValue(ReadString(profile), out behavior))
+            throw new ScenarioConfigurationException("Unknown equipment archetype.", profile.Line);
+        var tool = new EquipmentDefinition(
+            new EquipmentId(Text(row, "id")),
+            Flow<ImmutableArray<ChamberDefinition>>(row, "chambers"),
+            Flow<ImmutableArray<LoadPortDefinition>>(row, "loadPorts"),
+            Flow<ImmutableArray<RobotDefinition>>(row, "robots"),
+            Flow<ImmutableArray<PositionModuleDefinition>>(row, "modules"),
+            Flow<ImmutableArray<string>>(row, "recipeIds"),
+            behavior);
+        if (EquipmentModule.Validate(tool) is { } reason)
+            throw new ScenarioConfigurationException(reason, row.Line);
+        return tool;
+    }
+
+    private static CarrierLocation ParseCarrierPosition(Row row)
+    {
+        CheckFields(row, "kind", "owner", "slot");
+        return CarrierPosition(row);
+    }
+
+    private static CarrierRecord ParseCarrier(Row row)
+    {
+        CheckFields(row, "id", "capacity", "kind", "owner", "slot");
+        int capacity = PositiveInt(row, "capacity");
+        if (capacity > 25)
+            throw new ScenarioConfigurationException("A 300 mm FOUP cannot exceed 25 slots.", row.Line);
+        return new CarrierRecord(new CarrierId(Text(row, "id")), capacity, CarrierPosition(row));
+    }
+
+    private static WaferRecord ParseWafer(Row row)
+    {
+        CheckFields(row, "id", "kind", "owner", "position", "slot");
+        var kind = EnumValue<WaferLocationKind>(row, "kind");
+        var position = row.Fields.TryGetValue("position", out var value) ? ReadString(value) : "";
+        return new WaferRecord(new WaferId(Text(row, "id")),
+            new WaferLocation(kind, Text(row, "owner"), position, PositiveInt(row, "slot")));
+    }
+
+    private static CommandEnvelope ParseCommand(Row row)
+    {
+        CheckFields(row, "id", "atMicroseconds", "phase", "type", "target", "payload", "expectedVersion", "correlationId");
+        var id = Text(row, "id");
+        if (!id.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-'))
+            throw new ScenarioConfigurationException("Command id must use ASCII letters, digits, '.', '_' or '-'.", row.Line);
+        var phase = Text(row, "phase") switch
+        {
+            "completion" => EventPhase.Completion,
+            "availability" => EventPhase.Availability,
+            "domain" => EventPhase.Domain,
+            _ => throw new ScenarioConfigurationException("Unknown event phase.", row.Line)
+        };
+        return new CommandEnvelope(id, Text(row, "type"), 1, Text(row, "target"), "gate2-scenario",
+            new SimTime(ReadNonnegativeInt64(Required(row.Fields, "atMicroseconds", row.Line), "atMicroseconds")),
+            phase, Flow<JsonElement>(row, "payload"),
+            CorrelationId: row.Fields.TryGetValue("correlationId", out var correlation) ? ReadString(correlation) : null,
+            ExpectedVersion: row.Fields.TryGetValue("expectedVersion", out var version)
+                ? ReadNonnegativeInt64(version, "expectedVersion") : null);
+    }
+
+    private static ImmutableArray<WaferLocation> BuildEquipmentPositions(ImmutableArray<EquipmentDefinition> equipment)
+    {
+        var positions = ImmutableArray.CreateBuilder<WaferLocation>();
+        foreach (var tool in equipment)
+        {
+            foreach (var chamber in tool.Chambers)
+                AddPositions(tool.Id.Value, chamber.Id.Value, WaferLocationKind.ChamberSlot, chamber.Capacity);
+            foreach (var robot in tool.Robots)
+                AddPositions(tool.Id.Value, robot.Id.Value, WaferLocationKind.RobotEndEffector, robot.EndEffectors);
+            foreach (var module in tool.Modules)
+                AddPositions(tool.Id.Value, module.Id, module.Kind, module.Capacity);
+        }
+
+        if (positions.Distinct().Count() != positions.Count)
+            throw new ScenarioConfigurationException("Equipment wafer positions must be unique.");
+        return positions.ToImmutable();
+
+        void AddPositions(string owner, string position, WaferLocationKind kind, int capacity)
+        {
+            if (string.IsNullOrWhiteSpace(owner) || string.IsNullOrWhiteSpace(position) ||
+                capacity <= 0 || capacity == int.MaxValue || kind == WaferLocationKind.CarrierSlot || !Enum.IsDefined(kind))
+                throw new ScenarioConfigurationException($"Invalid wafer position module '{owner}/{position}'.");
+            for (var slot = 1; slot <= capacity; slot++)
+                positions.Add(new WaferLocation(kind, owner, position, slot));
+        }
+    }
+
+    private static CarrierLocation CarrierPosition(Row row) =>
+        new(EnumValue<CarrierLocationKind>(row, "kind"), Text(row, "owner"), PositiveInt(row, "slot"));
+
+    private static T EnumValue<T>(Row row, string key) where T : struct, Enum
+    {
+        var name = Text(row, key);
+        if (Enum.GetNames<T>().Contains(name, StringComparer.Ordinal))
+            return Enum.Parse<T>(name);
+        throw new ScenarioConfigurationException($"Unknown {key} '{name}'.", row.Line);
+    }
+
+    private static int PositiveInt(Row row, string key)
+    {
+        var value = ReadNonnegativeInt64(Required(row.Fields, key, row.Line), key);
+        if (value is > 0 and <= int.MaxValue)
+            return (int)value;
+        throw new ScenarioConfigurationException($"{key} must be a positive 32-bit integer.", row.Line);
+    }
+
+    private static string Text(Row row, string key) => ReadString(Required(row.Fields, key, row.Line));
+
+    private static T Flow<T>(Row row, string key)
+    {
+        var field = Required(row.Fields, key, row.Line);
+        var bytes = Encoding.UTF8.GetBytes(field.Text);
+        try
+        {
+            var reader = new Utf8JsonReader(bytes);
+            using var value = JsonDocument.ParseValue(ref reader);
+            var suffix = Encoding.UTF8.GetString(bytes.AsSpan(checked((int)reader.BytesConsumed)));
+            if (!string.IsNullOrWhiteSpace(suffix) &&
+                (!char.IsWhiteSpace(suffix[0]) || !suffix.TrimStart().StartsWith('#')))
+                throw new JsonException("Unexpected characters after the flow value.");
+            return CanonicalJson.Deserialize<T>(CanonicalJson.Serialize(value.RootElement));
+        }
+        catch (JsonException exception)
+        {
+            throw new ScenarioConfigurationException($"{key} requires a JSON-compatible YAML flow value.", field.Line, exception);
+        }
+    }
+
+    private static void CheckFields(Row row, params string[] names)
+    {
+        foreach (var (name, field) in row.Fields)
+            if (!names.Contains(name, StringComparer.Ordinal))
+                throw new ScenarioConfigurationException($"Unknown field '{name}'.", field.Line);
+    }
+
+    private static void EnsureUnique(IEnumerable<string> ids, string kind)
+    {
+        var known = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in ids)
+            if (string.IsNullOrWhiteSpace(id) || !known.Add(id))
+                throw new ScenarioConfigurationException($"A {kind} identifier is empty or duplicated: '{id}'.");
+    }
+
+    private static List<Row> ReadSection(Dictionary<string, List<Row>> sections, string name) =>
+        sections.TryGetValue(name, out var rows) ? rows : [];
+
+    private static (Dictionary<string, Field> Scalars, Dictionary<string, List<Row>> Sections) ReadDocument(string yaml)
+    {
+        var scalars = new Dictionary<string, Field>(StringComparer.Ordinal);
+        var sections = new Dictionary<string, List<Row>>(StringComparer.Ordinal);
+        var lines = ReadLines(yaml);
+        for (var index = 0; index < lines.Count; index++)
+        {
+            var line = lines[index];
+            if (line.Indent != 0)
+                throw new ScenarioConfigurationException("Expected a top-level configuration field.", line.Number);
+            var (key, field) = ParseField(line.Text, line.Number);
+            if (!Sections.Contains(key, StringComparer.Ordinal))
+            {
+                if (key is not ("schemaVersion" or "seed" or "untilMicroseconds" or "maxEventsPerTime" or "maxDelta" or
+                    "archetypesFile" or "toolsFile"))
+                    throw new ScenarioConfigurationException($"Unknown Gate 2 field '{key}'.", line.Number);
+                Add(scalars, key, field);
+                continue;
+            }
+
+            var rows = new List<Row>();
+            if (!sections.TryAdd(key, rows))
+                throw new ScenarioConfigurationException($"Duplicate section '{key}'.", line.Number);
+            var content = StripPlainComment(field.Text);
+            if (content == "[]")
+                continue;
+            if (content.Length != 0)
+                throw new ScenarioConfigurationException("Expected a block sequence or [].", line.Number);
+
+            while (index + 1 < lines.Count && lines[index + 1].Indent > 0)
+            {
+                var entry = lines[++index];
+                if (entry.Indent != 2 || !entry.Text.StartsWith("- ", StringComparison.Ordinal))
+                    throw new ScenarioConfigurationException("Expected a list item indented by two spaces.", entry.Number);
+                var fields = new Dictionary<string, Field>(StringComparer.Ordinal);
+                var (first, firstField) = ParseField(entry.Text[2..].TrimStart(), entry.Number);
+                Add(fields, first, firstField);
+                while (index + 1 < lines.Count && lines[index + 1].Indent > 2)
+                {
+                    var nested = lines[++index];
+                    if (nested.Indent != 4)
+                        throw new ScenarioConfigurationException("Expected an item field indented by four spaces.", nested.Number);
+                    var (itemKey, itemField) = ParseField(nested.Text, nested.Number);
+                    Add(fields, itemKey, itemField);
+                }
+
+                rows.Add(new Row(entry.Number, fields));
+            }
+
+            if (rows.Count == 0)
+                throw new ScenarioConfigurationException($"Use {key}: [] for an empty list.", line.Number);
+        }
+
+        return (scalars, sections);
+    }
+
+    private sealed record Row(int Line, Dictionary<string, Field> Fields);
+}

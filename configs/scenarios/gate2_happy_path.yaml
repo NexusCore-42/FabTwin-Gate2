@@ -1,0 +1,99 @@
+# Successful transport, carrier verification, processing, and return to stocker.
+schemaVersion: 2
+seed: 928
+untilMicroseconds: 110
+recipes:
+  - id: ETCH-R1
+equipment:
+  - id: etch-a
+    recipeIds: ["ETCH-R1"]
+    chambers: [{"id":{"value":"ch-a"},"capacity":1,"recipes":[{"recipeId":"ETCH-R1","setupDuration":{"microseconds":2},"processingDuration":{"microseconds":10}}]}]
+    loadPorts: [{"id":{"value":"lp-a"},"accessMode":"Automatic"}]
+    robots: [{"id":{"value":"robot-a"},"endEffectors":1,"transferDuration":{"microseconds":2}}]
+    modules: []
+carrierPositions:
+  - kind: StockerSlot
+    owner: stocker-a
+    slot: 1
+  - kind: LoadPort
+    owner: lp-a
+    slot: 1
+  - kind: Oht
+    owner: oht-a
+    slot: 1
+carriers:
+  - id: foup-a
+    capacity: 25
+    kind: StockerSlot
+    owner: stocker-a
+    slot: 1
+wafers:
+  - id: w-a
+    kind: CarrierSlot
+    owner: foup-a
+    slot: 5
+amhs:
+  - definition: {"vehicleId":"oht-a","ringNodes":["stock","etch"],"initialNode":"stock","segmentDuration":{"microseconds":10},"endpoints":[{"location":{"kind":"StockerSlot","owner":"stocker-a","slot":1},"node":"stock"},{"location":{"kind":"LoadPort","owner":"lp-a","slot":1},"node":"etch","port":{"equipment":{"value":"etch-a"},"port":{"value":"lp-a"}}}]}
+eap:
+  - definition: {"delay":{"microseconds":1},"timeout":{"microseconds":8},"duplicateMessages":true}
+commands:
+  - id: in
+    atMicroseconds: 1
+    phase: domain
+    type: amhs.request
+    target: oht-a
+    payload: {"transferId":"in","carrier":{"value":"foup-a"},"source":{"kind":"StockerSlot","owner":"stocker-a","slot":1},"destination":{"kind":"LoadPort","owner":"lp-a","slot":1},"timeout":{"microseconds":35},"pickupDelay":{"microseconds":2},"dockDelay":{"microseconds":2},"completionDelay":{"microseconds":2}}
+  - id: verify-id
+    atMicroseconds: 21
+    phase: domain
+    type: eap.send
+    target: eap
+    payload: {"requestId":"verify-id","equipment":{"value":"etch-a"},"service":"carrier.verify-id","payload":{"port":{"value":"lp-a"},"expected":{"value":"foup-a"}}}
+  - id: verify-slots
+    atMicroseconds: 24
+    phase: domain
+    type: eap.send
+    target: eap
+    payload: {"requestId":"verify-slots","equipment":{"value":"etch-a"},"service":"carrier.verify-slots","payload":{"port":{"value":"lp-a"},"expectedOccupied":[5]}}
+  - id: grant-access
+    atMicroseconds: 27
+    phase: domain
+    type: eap.send
+    target: eap
+    payload: {"requestId":"grant-access","equipment":{"value":"etch-a"},"service":"carrier.access","payload":{"port":{"value":"lp-a"},"granted":true}}
+  - id: create-pj
+    atMicroseconds: 30
+    phase: domain
+    type: eap.send
+    target: eap
+    payload: {"requestId":"create-pj","equipment":{"value":"etch-a"},"service":"job.process.create","payload":{"jobId":"pj-1","carrier":{"value":"foup-a"},"recipeId":"ETCH-R1","wafers":[{"value":"w-a"}]}}
+  - id: create-cj
+    atMicroseconds: 33
+    phase: domain
+    type: eap.send
+    target: eap
+    payload: {"requestId":"create-cj","equipment":{"value":"etch-a"},"service":"job.control.create","payload":{"jobId":"cj-1","carrier":{"value":"foup-a"},"processJobs":["pj-1"]}}
+  - id: start-cj
+    atMicroseconds: 36
+    phase: domain
+    type: eap.send
+    target: eap
+    payload: {"requestId":"start-cj","equipment":{"value":"etch-a"},"service":"job.control.start","payload":{"jobId":"cj-1"}}
+  - id: locate-wafer
+    atMicroseconds: 56
+    phase: domain
+    type: eap.send
+    target: eap
+    payload: {"requestId":"locate-wafer","equipment":{"value":"etch-a"},"service":"substrate.locate","payload":{"wafer":{"value":"w-a"}}}
+  - id: release-access
+    atMicroseconds: 59
+    phase: domain
+    type: eap.send
+    target: eap
+    payload: {"requestId":"release-access","equipment":{"value":"etch-a"},"service":"carrier.access","payload":{"port":{"value":"lp-a"},"granted":false}}
+  - id: out
+    atMicroseconds: 63
+    phase: domain
+    type: amhs.request
+    target: oht-a
+    payload: {"transferId":"out","carrier":{"value":"foup-a"},"source":{"kind":"LoadPort","owner":"lp-a","slot":1},"destination":{"kind":"StockerSlot","owner":"stocker-a","slot":1},"timeout":{"microseconds":35},"pickupDelay":{"microseconds":2},"dockDelay":{"microseconds":2},"completionDelay":{"microseconds":2}}

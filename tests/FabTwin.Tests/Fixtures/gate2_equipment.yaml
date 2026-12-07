@@ -1,0 +1,69 @@
+# Gate 2.1 virtual equipment fixture. Durations and all equipment identifiers
+# are configuration values. Flow values use the JSON-compatible YAML spelling.
+schemaVersion: 2
+seed: 928
+untilMicroseconds: 25
+equipment:
+  - id: etch-a
+    recipeIds: ["ETCH-R1"]
+    chambers: [{"id":{"value":"ch-a"},"capacity":1,"recipes":[{"recipeId":"ETCH-R1","setupDuration":{"microseconds":2},"processingDuration":{"microseconds":10}}]},{"id":{"value":"ch-b"},"capacity":1,"recipes":[{"recipeId":"ETCH-R1","setupDuration":{"microseconds":3},"processingDuration":{"microseconds":12}}]}]
+    loadPorts: [{"id":{"value":"lp-a"},"accessMode":"Automatic"}]
+    robots: [{"id":{"value":"rb-a"},"endEffectors":1,"transferDuration":{"microseconds":2}}]
+    modules: [{"id":"buf-a","kind":"BufferSlot","capacity":2},{"id":"ll-a","kind":"LoadLockSlot","capacity":2},{"id":"tm-a","kind":"TransferModuleSlot","capacity":1},{"id":"measure-a","kind":"MetrologyStage","capacity":1},{"id":"quarantine-a","kind":"Quarantine","capacity":1}]
+carrierPositions:
+  - kind: StockerSlot
+    owner: stocker-a
+    slot: 1
+carriers:
+  - id: foup-a
+    capacity: 25
+    kind: StockerSlot
+    owner: stocker-a
+    slot: 1
+wafers:
+  - id: w-a
+    kind: ChamberSlot
+    owner: etch-a
+    position: ch-a
+    slot: 1
+  - id: w-b
+    kind: CarrierSlot
+    owner: foup-a
+    slot: 2
+  - id: w-c
+    kind: CarrierSlot
+    owner: foup-a
+    slot: 5
+  - id: w-d
+    kind: CarrierSlot
+    owner: foup-a
+    slot: 21
+  - id: w-e
+    kind: CarrierSlot
+    owner: foup-a
+    slot: 25
+commands:
+  - id: set-up
+    atMicroseconds: 1
+    phase: domain
+    type: equipment.setup
+    target: etch-a
+    payload: {"equipment":{"value":"etch-a"},"chamber":{"value":"ch-a"},"recipeId":"ETCH-R1"}
+  - id: start
+    atMicroseconds: 5
+    phase: domain
+    type: equipment.start
+    target: etch-a
+    payload: {"equipment":{"value":"etch-a"},"chamber":{"value":"ch-a"},"recipeId":"ETCH-R1","wafers":[{"value":"w-a"}]}
+  - id: fault
+    atMicroseconds: 7
+    phase: availability
+    type: equipment.fault
+    target: etch-a
+    payload: {"equipment":{"value":"etch-a"},"chamber":{"value":"ch-a"},"cause":"synthetic-fault"}
+  - id: clear
+    atMicroseconds: 10
+    phase: availability
+    type: equipment.recover
+    target: etch-a
+    payload: {"equipment":{"value":"etch-a"},"chamber":{"value":"ch-a"},"cause":"synthetic-fault"}
