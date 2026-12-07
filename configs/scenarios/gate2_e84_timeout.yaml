@@ -1,0 +1,47 @@
+# Behavior-level E84 timeout after physical delivery, followed by reconciliation.
+schemaVersion: 2
+seed: 928
+untilMicroseconds: 80
+equipment:
+  - id: etch-a
+    recipeIds: ["ETCH-R1"]
+    chambers: [{"id":{"value":"ch-a"},"capacity":1,"recipes":[{"recipeId":"ETCH-R1","setupDuration":{"microseconds":2},"processingDuration":{"microseconds":10}}]}]
+    loadPorts: [{"id":{"value":"lp-a"},"accessMode":"Automatic"}]
+    robots: []
+    modules: []
+carrierPositions:
+  - kind: StockerSlot
+    owner: stocker-a
+    slot: 1
+  - kind: LoadPort
+    owner: lp-a
+    slot: 1
+  - kind: Oht
+    owner: oht-a
+    slot: 1
+carriers:
+  - id: foup-a
+    capacity: 25
+    kind: StockerSlot
+    owner: stocker-a
+    slot: 1
+wafers:
+  - id: w-a
+    kind: CarrierSlot
+    owner: foup-a
+    slot: 5
+amhs:
+  - definition: {"vehicleId":"oht-a","ringNodes":["stock","etch"],"initialNode":"stock","segmentDuration":{"microseconds":10},"endpoints":[{"location":{"kind":"StockerSlot","owner":"stocker-a","slot":1},"node":"stock"},{"location":{"kind":"LoadPort","owner":"lp-a","slot":1},"node":"etch","port":{"equipment":{"value":"etch-a"},"port":{"value":"lp-a"}}}]}
+commands:
+  - id: move
+    atMicroseconds: 1
+    phase: domain
+    type: amhs.request
+    target: oht-a
+    payload: {"transferId":"t-a","carrier":{"value":"foup-a"},"source":{"kind":"StockerSlot","owner":"stocker-a","slot":1},"destination":{"kind":"LoadPort","owner":"lp-a","slot":1},"timeout":{"microseconds":16},"pickupDelay":{"microseconds":2},"dockDelay":{"microseconds":2},"completionDelay":{"microseconds":5}}
+  - id: reconcile
+    atMicroseconds: 22
+    phase: domain
+    type: amhs.recover
+    target: oht-a
+    payload: {"transferId":"t-a","confirmedLocation":{"kind":"LoadPort","owner":"lp-a","slot":1},"timeout":{"microseconds":30}}

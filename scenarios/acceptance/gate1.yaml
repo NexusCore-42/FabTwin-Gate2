@@ -1,0 +1,30 @@
+# Declaration order is part of the input sequence.
+schemaVersion: 1
+seed: 928
+untilMicroseconds: 20
+maxEventsPerTime: 100
+maxDelta: 16
+commands:
+  - id: later
+    atMicroseconds: 12
+    phase: domain
+    message: Final synthetic input
+    randomStream: scenario/sample
+  - id: available
+    atMicroseconds: 5
+    phase: availability
+    message: Availability change
+  - id: completed
+    atMicroseconds: 5
+    phase: completion
+    message: Completion
+    then: Follow-up in the next delta
+    randomStream: scenario/sample
+  - id: ordinary
+    atMicroseconds: 5
+    phase: domain
+    message: Same-time domain work
+  - id: pending
+    atMicroseconds: 30
+    phase: domain
+    message: Future work remains in the checkpoint
