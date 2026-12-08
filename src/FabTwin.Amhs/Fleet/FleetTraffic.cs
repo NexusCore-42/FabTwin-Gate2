@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using FabTwin.Contracts;
+using FabTwin.Contracts.Gate2;
 
 namespace FabTwin.Amhs;
 
@@ -99,26 +100,64 @@ public sealed partial class FleetModule
     private static TrafficCandidate? FirstAdmissibleTraffic(FleetState state) =>
         TrafficCandidates(state).FirstOrDefault(candidate => TrafficBlockers(state, candidate).IsEmpty);
 
-    internal static bool HasAdmissibleTraffic(FleetState state) => FirstAdmissibleTraffic(state) is not null;
-
-    internal static bool CanReleaseResource(FleetState state, ScheduledCommand pending)
+    internal static PendingRelease? FindPendingRelease(FleetState state, MaterialState material, ScheduledCommand pending)
     {
         var command = pending.Command;
-        if (command.Type == FleetCommands.Timeout)
-            return false;
         if (command.Type == FleetCommands.Handoff)
         {
             var step = CanonicalJson.Deserialize<EndpointStep>(command.Payload);
-            return FindWork(state, step)?.PhaseDue == command.Due;
+            if (command.CausationId is null || FindWork(state, step) is not { Phase: FleetPhase.PickingUp } work ||
+                work.PhaseDue != command.Due || material.FindCarrier(work.Demand.Carrier)?.Location != work.Demand.Source ||
+                !material.CarrierReservations.Any(lease => lease.ReservationId == work.ReservationId) ||
+                !state.Vehicles.Any(item => item.Id == work.VehicleId && item.ExecutionId == work.Id && item.Health == FleetHealth.Available))
+                return null;
+            return new(work.VehicleId, [], work.Demand.Source);
         }
-        if (command.Type != FleetCommands.Arrive)
-            return true;
+        if (command.Type == FleetCommands.Arrive)
+        {
+            var arrival = CanonicalJson.Deserialize<SegmentArrival>(command.Payload);
+            var vehicle = state.Vehicles.SingleOrDefault(item => item.Id == arrival.VehicleId);
+            if (command.CausationId is null || vehicle is not
+                    { Health: FleetHealth.Available, Motion: FleetMotion.Moving, Permit: { } permit } ||
+                vehicle.Version != arrival.VehicleVersion || vehicle.ExecutionId != arrival.ExecutionId ||
+                permit.Id != arrival.PermitId || permit.Due != command.Due ||
+                !state.Executions.Any(item => item.Id == arrival.ExecutionId && item.VehicleId == vehicle.Id &&
+                    item.Version == arrival.ExecutionVersion && item.Phase is FleetPhase.ToSource or FleetPhase.ToDestination))
+                return null;
+            return SegmentRelease(state, vehicle.Id, permit);
+        }
+        if (command.Type != FleetCommands.Recover)
+            return null;
 
-        var arrival = CanonicalJson.Deserialize<SegmentArrival>(command.Payload);
-        return state.Vehicles.Any(item => item.Id == arrival.VehicleId && item.Version == arrival.VehicleVersion &&
-                   item.ExecutionId == arrival.ExecutionId && item.Motion == FleetMotion.Moving &&
-                   item.Permit?.Id == arrival.PermitId && item.Permit.Due == command.Due) &&
-               state.Executions.Any(item => item.Id == arrival.ExecutionId && item.Version == arrival.ExecutionVersion);
+        var recovery = CanonicalJson.Deserialize<RecoverFleetTransport>(command.Payload);
+        var request = state.Requests.SingleOrDefault(item => item.Demand.OrderId == recovery.OrderId);
+        var interrupted = state.Executions.SingleOrDefault(item => item.Id == request?.ExecutionId);
+        if (interrupted is not { Phase: FleetPhase.RecoveryRequired } || recovery.Timeout.Microseconds == 0 ||
+            recovery.ExpectedExecutionVersion is { } version && version != interrupted.Version ||
+            material.FindCarrier(interrupted.Demand.Carrier)?.Location != recovery.ConfirmedLocation ||
+            !material.CarrierReservations.Any(lease => lease.ReservationId == interrupted.ReservationId) ||
+            state.UnavailableEndpoints.Contains(Destination(interrupted)) ||
+            recovery.ConfirmedLocation == interrupted.Demand.Source && state.UnavailableEndpoints.Contains(interrupted.Demand.Source) ||
+            recovery.ConfirmedLocation != interrupted.Demand.Source && recovery.ConfirmedLocation != LoadSlot(interrupted.VehicleId) ||
+            interrupted.CancellationRequested && interrupted.RoutedDestination is null &&
+                recovery.ConfirmedLocation != interrupted.Demand.Source)
+            return null;
+        var recovering = state.Vehicles.SingleOrDefault(item => item.Id == interrupted.VehicleId);
+        return recovering is { Health: FleetHealth.Available, Permit: { } retained } && recovering.ExecutionId == interrupted.Id
+            ? SegmentRelease(state, recovering.Id, retained) : null;
+    }
+
+    private static PendingRelease SegmentRelease(FleetState state, string vehicleId, TrafficPermit permit)
+    {
+        var retainedZone = Node(state, permit.To).Zone;
+        return new(vehicleId, [("segment", permit.SegmentId), .. permit.Zones.Where(zone => zone != retainedZone)
+            .Select(zone => ("zone", zone))], null);
+    }
+
+    internal sealed record PendingRelease(string VehicleId, ImmutableArray<(string Kind, string Id)> Traffic, CarrierLocation? Slot)
+    {
+        internal bool Frees(TrafficBlocker blocker) => blocker.Owners.Contains(VehicleId) &&
+            Traffic.Contains((blocker.Kind, blocker.ResourceId));
     }
 
     private static IEnumerable<TrafficCandidate> TrafficCandidates(FleetState state)

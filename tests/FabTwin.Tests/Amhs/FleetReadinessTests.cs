@@ -64,6 +64,97 @@ public sealed class FleetReadinessTests
     }
 
     [Fact]
+    public void UnrelatedFutureEventDoesNotMaskAClosedTrafficCycle()
+    {
+        var sim = CrossingOrders();
+        sim.Submit("unrelated-tool-control", EquipmentCommands.ChangeControl,
+            new SetEquipmentControl(Tool, EquipmentControl.Local), 50, EventPhase.Availability);
+        sim.Engine.RunUntil(new(5));
+
+        Assert.Contains(sim.Engine.GetCheckpoint().Pending, item => item.Command.CommandId == "unrelated-tool-control");
+        var report = Diagnose(sim);
+        Assert.False(report.HasReleaseScheduled);
+        Assert.True(report.HasClosedCycle);
+        sim.AssertReplay();
+    }
+
+    [Fact]
+    public void StaleRecoveryDoesNotMaskAClosedTrafficCycle()
+    {
+        var sim = CrossingOrders();
+        sim.Engine.RunUntil(new(5));
+        var current = sim.State.Executions.Single(work => work.Demand.OrderId == "a");
+        sim.Submit("stale-recovery", FleetCommands.Recover,
+            new RecoverFleetTransport("a", sim.Ledger.FindCarrier(First)!.Location, new(30), current.Version - 1), 30);
+
+        var report = Diagnose(sim);
+        Assert.False(report.HasReleaseScheduled);
+        Assert.True(report.HasClosedCycle);
+        sim.Engine.RunUntil(new(30));
+        Assert.Equal(CommitOutcome.Rejected, sim.ExecutionCommit("stale-recovery").Outcome);
+        sim.AssertReplay();
+    }
+
+    [Fact]
+    public void ScheduledArrivalReleasesTheActualSegmentBlockingAnotherVehicle()
+    {
+        var sim = CrossingOrders(CrossingDefinition() with
+        {
+            Vehicles = [new("a", "east"), new("b", "east")],
+            Nodes = [new("east", 2), new("west", 2)],
+            Endpoints = [new(StockA, "east"), new(StockB, "east"),
+                new(PortA, "west", new E84PortTarget(Tool, new(PortA.Owner))),
+                new(PortB, "west", new E84PortTarget(Tool, new(PortB.Owner)))]
+        });
+        sim.Engine.RunUntil(new(5));
+
+        var report = Diagnose(sim);
+        var wait = Assert.Single(report.Traffic);
+        Assert.Equal("b", wait.VehicleId);
+        var blocker = Assert.Single(wait.Blockers);
+        Assert.Equal("out", blocker.ResourceId);
+        Assert.Equal(["a"], blocker.Owners.ToArray());
+        Assert.True(report.HasReleaseScheduled);
+        Assert.False(report.HasClosedCycle);
+        sim.Engine.RunUntil(new(13));
+        Assert.Equal(FleetMotion.Moving, sim.State.Vehicles.Single(vehicle => vehicle.Id == "b").Motion);
+        sim.AssertReplay();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void IndependentVehicleWorkOrFaultDoesNotMaskTheClosedCycle(bool fault)
+    {
+        var independentCarrier = new CarrierId("independent");
+        var independentSource = new CarrierLocation(CarrierLocationKind.StockerSlot, "stock", 3);
+        var independentDestination = new CarrierLocation(CarrierLocationKind.BufferSlot, "buffer", 1);
+        var crossing = CrossingDefinition();
+        var sim = CrossingOrders(crossing with
+        {
+            Vehicles = [.. crossing.Vehicles, new("c", "south")],
+            Nodes = [.. crossing.Nodes, new("south", 1), new("north", 1)],
+            Segments = [.. crossing.Segments, new("side-in", "west", "south", new(8), 1),
+                new("independent", "south", "north", new(10), 1), new("side-out", "north", "west", new(8), 1)],
+            Endpoints = [.. crossing.Endpoints, new(independentSource, "south"), new(independentDestination, "north")]
+        }, [new(First, 25, StockA), new(Second, 25, StockB), new(independentCarrier, 25, independentSource)]);
+        sim.Request("independent", "independent", independentCarrier, independentSource, independentDestination);
+        if (fault)
+            sim.Submit("fault", FleetCommands.SetHealth, new SetFleetHealth("c", FleetHealth.Faulted), 4, EventPhase.Availability);
+        sim.Engine.RunUntil(new(5));
+
+        var independent = sim.State.Vehicles.Single(vehicle => vehicle.Id == "c");
+        Assert.Equal(fault ? FleetMotion.RecoveryRequired : FleetMotion.Moving, independent.Motion);
+        Assert.NotNull(independent.Permit);
+        Assert.DoesNotContain(sim.Engine.GetCheckpoint().Pending, item => item.Command.Type == FleetCommands.Recover);
+        var report = Diagnose(sim);
+        Assert.True(report.HasClosedCycle);
+        Assert.False(report.HasReleaseScheduled);
+        Assert.Equal(["a", "b"], Assert.Single(report.Cycles).Vehicles.ToArray());
+        sim.AssertReplay();
+    }
+
+    [Fact]
     public void SnapshotAndReplayRebuildInFlightTrafficAndCheckEachCommittedBatch()
     {
         using var files = new IntegrationFixture();
@@ -99,6 +190,23 @@ public sealed class FleetReadinessTests
 
     private static MaterialState ReadMaterial(SimulationState state) =>
         CanonicalJson.Deserialize<MaterialState>(state.Get(MaterialModule.StateKey)!.Value);
+
+    private static FleetWaitReport Diagnose(Fixture fixture) =>
+        FleetReadiness.Analyze(fixture.State, fixture.Ledger, fixture.Engine.GetCheckpoint().Pending);
+
+    private static Fixture CrossingOrders(FleetDefinition? definition = null, IReadOnlyList<CarrierRecord>? carriers = null)
+    {
+        var fixture = new Fixture(definition ?? CrossingDefinition(), carriers: carriers);
+        fixture.Request("a", "a", First, StockA, PortA);
+        fixture.Request("b", "b", Second, StockB, PortB);
+        return fixture;
+    }
+
+    private static FleetDefinition CrossingDefinition() => new(
+        [new("a", "east"), new("b", "west")], [new("east", 1), new("west", 1)],
+        [new("out", "east", "west", new(10), 1), new("back", "west", "east", new(10), 1)], [],
+        [new(StockA, "east"), new(StockB, "west"), new(PortA, "west", new E84PortTarget(Tool, new(PortA.Owner))),
+            new(PortB, "east", new E84PortTarget(Tool, new(PortB.Owner)))]);
 
     private sealed class Reducer(MaterialModule material, EquipmentReducer equipment, FleetModule fleet) : IStateReducer
     {
