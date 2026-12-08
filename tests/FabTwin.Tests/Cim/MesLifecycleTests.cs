@@ -1,5 +1,6 @@
 using System.Text.Json;
 using FabTwin.Cim.Mes;
+using FabTwin.Cim.Rtd;
 using FabTwin.Contracts;
 using FabTwin.Contracts.Gate2;
 using FabTwin.Material;
@@ -176,6 +177,7 @@ public sealed class MesLifecycleTests
     {
         internal const string ReserveCarrierCommand = "test.reserve-carrier";
         internal const string PickUpCommand = "test.pick-up";
+        internal const string ResourceChangeCommand = "test.dispatch-resource";
         private readonly Journal _journal = new();
         private readonly Reducer _reducer;
 
@@ -184,14 +186,22 @@ public sealed class MesLifecycleTests
         public MaterialState Ledger => Read<MaterialState>(MaterialModule.StateKey);
 
         public Fixture(bool withPlanner = false, params OperationDefinition[] operations)
+            : this(withPlanner, null, [], operations)
+        {
+        }
+
+        public Fixture(bool withPlanner, IDispatchResources? resources, ProductionTool[] tools,
+            params OperationDefinition[] operations)
         {
             var material = new MaterialModule();
-            var mes = new MesModule(material);
+            var mes = new MesModule(material, resources);
             var handlers = material.Handlers.Concat(mes.Handlers)
                 .ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
             handlers.Add(ReserveCarrierCommand, new ReserveCarrier(material));
             handlers.Add(PickUpCommand, new PickUp(material));
-            _reducer = new(material, mes);
+            if (resources is ICommandHandler changes)
+                handlers.Add(ResourceChangeCommand, changes);
+            _reducer = new(material, mes, resources as IStateReducer);
             var manifest = new RunManifest(SimulationEngine.SchemaVersion, CanonicalJson.Hash("mes-lifecycle"),
                 CanonicalJson.Hash(SimulationState.Empty), SimulationEngine.KernelVersion, SimulationEngine.RandomAlgorithm,
                 641, SimulationEngine.TimeUnit, 1_000, 50);
@@ -205,7 +215,8 @@ public sealed class MesLifecycleTests
                 [FirstHome, SecondHome, Vehicle, Buffer]), 0, EventPhase.Completion);
             var route = new RouteDefinition("route-a", 1, ["product-a"],
                 operations.Length == 0 ? [new("op-01", "etch", "etch-a")] : [.. operations]);
-            Submit("mes", MesCommands.Configure, new ConfigureMes([route]), 0, EventPhase.Completion);
+            Submit("mes", MesCommands.Configure, new ConfigureMes([route], tools.Length == 0 ? null : [.. tools]),
+                0, EventPhase.Completion);
         }
 
         public void Submit<T>(string id, string type, T body, long at, EventPhase phase = EventPhase.Domain) =>
@@ -243,9 +254,13 @@ public sealed class MesLifecycleTests
         }
     }
 
-    private sealed class Reducer(MaterialModule material, MesModule mes) : IStateReducer
+    private sealed class Reducer(MaterialModule material, MesModule mes, IStateReducer? resources) : IStateReducer
     {
-        public SimulationState Apply(JournalFact fact, SimulationState state) => mes.Apply(fact, material.Apply(fact, state));
+        public SimulationState Apply(JournalFact fact, SimulationState state)
+        {
+            var next = mes.Apply(fact, material.Apply(fact, state));
+            return resources is null ? next : resources.Apply(fact, next);
+        }
     }
 
     private sealed class Journal : ICommitJournal

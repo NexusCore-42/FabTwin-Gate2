@@ -1,11 +1,12 @@
 using System.Collections.Immutable;
 using System.Text.Json;
+using FabTwin.Cim.Rtd;
 using FabTwin.Contracts;
 using FabTwin.Contracts.Gate2;
 
 namespace FabTwin.Cim.Mes;
 
-public sealed partial class MesModule(IMaterialTransitions material) : ICommandHandler, IStateReducer, IDispatchPlanner
+public sealed partial class MesModule(IMaterialTransitions material, IDispatchResources? resources = null) : ICommandHandler, IStateReducer, IDispatchPlanner
 {
     public const string StateKey = "cim/mes";
     public const string ConfiguredFact = "MesConfigured";
@@ -17,7 +18,8 @@ public sealed partial class MesModule(IMaterialTransitions material) : ICommandH
 
     public IReadOnlyDictionary<string, ICommandHandler> Handlers =>
         new[] { MesCommands.Configure, MesCommands.Admit, MesCommands.Release, MesCommands.Hold,
-            MesCommands.ReleaseHold, MesCommands.Cancel, MesCommands.OpenVisit }.ToImmutableDictionary(type => type, _ => (ICommandHandler)this, StringComparer.Ordinal);
+            MesCommands.ReleaseHold, MesCommands.Cancel, MesCommands.OpenVisit, MesCommands.Dispatch }
+            .ToImmutableDictionary(type => type, _ => (ICommandHandler)this, StringComparer.Ordinal);
 
     public static MesState? Read(IReadView view) => view.Get(StateKey) is { } value
         ? CanonicalJson.Deserialize<MesState>(value) : null;
@@ -32,8 +34,13 @@ public sealed partial class MesModule(IMaterialTransitions material) : ICommandH
             route.Operations.Select(operation => operation.Id).Distinct(StringComparer.Ordinal).Count() != route.Operations.Length))
             return "Routing requires qualified products, versioned route IDs, and unique ordered operations with a group and recipe.";
 
-        return config.Routes.Select(route => (route.Id, route.Revision)).Distinct().Count() == config.Routes.Length
-            ? null : "Route IDs and revisions must be unique.";
+        if (config.Routes.Select(route => (route.Id, route.Revision)).Distinct().Count() != config.Routes.Length)
+            return "Route IDs and revisions must be unique.";
+        if (config.Tools is { } tools && (tools.IsDefault || tools.Any(tool => tool is null ||
+            string.IsNullOrWhiteSpace(tool.Group) || string.IsNullOrWhiteSpace(tool.Equipment.Value) ||
+            string.IsNullOrWhiteSpace(tool.Port.Value)) || tools.Distinct().Count() != tools.Length))
+            return "RTD resource bindings must be unique and name a group, tool, and port.";
+        return null;
     }
 
     public void Plan(CommandEnvelope command, IReadView view, ITransitionDraft draft)
@@ -67,6 +74,14 @@ public sealed partial class MesModule(IMaterialTransitions material) : ICommandH
                 draft.Reject("Only the planner may open a route visit.");
             else
                 OpenVisit(state, CanonicalJson.Deserialize<OpenVisitRequest>(command.Payload), view, draft);
+            return;
+        }
+        if (command.Type == MesCommands.Dispatch)
+        {
+            if (command.CausationId is null)
+                draft.Reject("Only the dispatch planner may submit a production decision.");
+            else
+                CommitDispatch(state, CanonicalJson.Deserialize<DispatchTicket>(command.Payload), view, draft);
             return;
         }
 
@@ -114,7 +129,7 @@ public sealed partial class MesModule(IMaterialTransitions material) : ICommandH
             var configuration = CanonicalJson.Deserialize<ConfigureMes>(fact.Payload);
             if (Validate(configuration) is { } error)
                 throw new InvalidDataException(error);
-            return state.Set(StateKey, Encode(new MesState(configuration.Routes, [])));
+            return state.Set(StateKey, Encode(new MesState(configuration.Routes, []) { Tools = configuration.Tools ?? [] }));
         }
         if (current is not { } value)
             throw new InvalidDataException("MES must be configured before applying lot facts.");
@@ -122,6 +137,8 @@ public sealed partial class MesModule(IMaterialTransitions material) : ICommandH
         var mes = CanonicalJson.Deserialize<MesState>(value);
         if (fact.Type is VisitCreatedFact or VisitChangedFact or VisitCompletedFact)
             return state.Set(StateKey, Encode(ApplyVisit(fact, mes)));
+        if (fact.Type is DispatchDecisionFact or DispatchWaitingFact)
+            return state.Set(StateKey, Encode(ApplyDispatch(fact, mes)));
 
         var next = CanonicalJson.Deserialize<ProductionLot>(fact.Payload);
         var before = mes.Lots.SingleOrDefault(item => item.Definition.Id == fact.Subject);
