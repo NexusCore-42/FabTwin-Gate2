@@ -14,6 +14,7 @@
     <ProjectReference Include="../../src/FabTwin.Equipment/FabTwin.Equipment.csproj" />
     <ProjectReference Include="../../src/FabTwin.Material/FabTwin.Material.csproj" />
     <ProjectReference Include="../../src/FabTwin.Amhs/FabTwin.Amhs.csproj" />
+    <ProjectReference Include="../../src/FabTwin.Cim/FabTwin.Cim.csproj" />
     <ProjectReference Include="../../src/FabTwin.Eap/FabTwin.Eap.csproj" />
   </ItemGroup>
 </Project>

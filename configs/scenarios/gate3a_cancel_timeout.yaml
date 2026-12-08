@@ -1,0 +1,121 @@
+# Cancel one order before pickup and explicitly recover a separate loaded timeout.
+schemaVersion: 3
+seed: 928
+untilMicroseconds: 90
+equipment:
+  - id: etch-a
+    recipeIds: ["ETCH-R1"]
+    chambers: [{"id":{"value":"ch-a"},"capacity":1,"recipes":[{"recipeId":"ETCH-R1","setupDuration":{"microseconds":2},"processingDuration":{"microseconds":10}}]}]
+    loadPorts: [{"id":{"value":"lp-a"},"accessMode":"Automatic"}]
+    robots: []
+    modules: []
+  - id: etch-b
+    recipeIds: ["ETCH-R1"]
+    chambers: [{"id":{"value":"ch-b"},"capacity":1,"recipes":[{"recipeId":"ETCH-R1","setupDuration":{"microseconds":2},"processingDuration":{"microseconds":10}}]}]
+    loadPorts: [{"id":{"value":"lp-b"},"accessMode":"Automatic"}]
+    robots: []
+    modules: []
+nodes:
+  - id: stock-node
+    capacity: 1
+  - id: port-a-node
+    capacity: 1
+  - id: buffer-node
+    capacity: 1
+  - id: port-b-node
+    capacity: 1
+segments:
+  - id: stock-to-a
+    from: stock-node
+    to: port-a-node
+    travelMicroseconds: 10
+    capacity: 1
+    zone: shared
+  - id: a-to-buffer
+    from: port-a-node
+    to: buffer-node
+    travelMicroseconds: 8
+    capacity: 1
+  - id: buffer-to-b
+    from: buffer-node
+    to: port-b-node
+    travelMicroseconds: 10
+    capacity: 1
+    zone: shared
+  - id: b-to-stock
+    from: port-b-node
+    to: stock-node
+    travelMicroseconds: 8
+    capacity: 1
+zones:
+  - id: shared
+    capacity: 2
+vehicles:
+  - id: oht-a
+    initialNode: stock-node
+  - id: oht-b
+    initialNode: buffer-node
+endpoints:
+  - kind: StockerSlot
+    owner: stock
+    slot: 1
+    node: stock-node
+  - kind: BufferSlot
+    owner: buffer
+    slot: 1
+    node: buffer-node
+  - kind: LoadPort
+    owner: lp-a
+    slot: 1
+    node: port-a-node
+    equipment: etch-a
+  - kind: LoadPort
+    owner: lp-b
+    slot: 1
+    node: port-b-node
+    equipment: etch-b
+carriers:
+  - id: foup-a
+    capacity: 25
+    kind: StockerSlot
+    owner: stock
+    slot: 1
+  - id: foup-b
+    capacity: 25
+    kind: BufferSlot
+    owner: buffer
+    slot: 1
+wafers:
+  - id: wafer-a
+    kind: CarrierSlot
+    owner: foup-a
+    slot: 5
+  - id: wafer-b
+    kind: CarrierSlot
+    owner: foup-b
+    slot: 5
+commands:
+  - id: order-a-input
+    atMicroseconds: 1
+    phase: domain
+    type: mcs.request
+    target: cim/mcs
+    payload: {"orderId":"order-a","carrier":{"value":"foup-a"},"source":{"kind":"StockerSlot","owner":"stock","slot":1},"destination":{"kind":"LoadPort","owner":"lp-a","slot":1},"priority":8,"timeout":{"microseconds":60},"pickupDelay":{"microseconds":2},"dockDelay":{"microseconds":2},"completionDelay":{"microseconds":2}}
+  - id: order-b-input
+    atMicroseconds: 1
+    phase: domain
+    type: mcs.request
+    target: cim/mcs
+    payload: {"orderId":"order-b","carrier":{"value":"foup-b"},"source":{"kind":"BufferSlot","owner":"buffer","slot":1},"destination":{"kind":"LoadPort","owner":"lp-b","slot":1},"priority":4,"timeout":{"microseconds":6},"pickupDelay":{"microseconds":2},"dockDelay":{"microseconds":2},"completionDelay":{"microseconds":2}}
+  - id: cancel-uncollected
+    atMicroseconds: 2
+    phase: domain
+    type: mcs.cancel
+    target: cim/mcs
+    payload: {"orderId":"order-a","reason":"Demand withdrawn before pickup."}
+  - id: resume-timeout
+    atMicroseconds: 18
+    phase: availability
+    type: fleet.recover
+    target: amhs/fleet
+    payload: {"orderId":"order-b","confirmedLocation":{"kind":"Oht","owner":"oht-b","slot":1},"timeout":{"microseconds":70}}

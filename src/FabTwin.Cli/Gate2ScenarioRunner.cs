@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Text;
 using System.Text.Json;
 using FabTwin.Amhs;
+using FabTwin.Cim.Mcs;
 using FabTwin.Cli.Configuration;
 using FabTwin.Contracts;
 using FabTwin.Contracts.Gate2;
@@ -13,102 +14,136 @@ using FabTwin.Simulation;
 
 namespace FabTwin.Cli;
 
-internal static class Gate2ScenarioRunner
+internal static partial class Gate2ScenarioRunner
 {
     private const string ModelVersion = "gate2-virtual-equipment-v1";
+    private const string InitializationSource = "gate2-seed";
 
     internal static int Run(string scenarioPath, string journalPath)
     {
         var configuration = Gate2ScenarioConfiguration.Load(scenarioPath);
-        var (handlers, reducer) = CreateModel(configuration.RecipeCatalog);
-        var commands = BuildCommands(configuration);
-        foreach (var command in commands)
-            if (!handlers.ContainsKey(command.Type))
-                throw new ScenarioConfigurationException($"Unknown Gate 2 command '{command.Type}'.");
-
-        var manifest = new RunManifest(SimulationEngine.SchemaVersion, CanonicalJson.Hash(configuration),
-            CanonicalJson.Hash(SimulationState.Empty), SimulationEngine.KernelVersion, SimulationEngine.RandomAlgorithm,
-            configuration.Seed, SimulationEngine.TimeUnit, configuration.MaxEventsPerTime, configuration.MaxDelta,
-            ModelVersion);
-
-        using var files = JsonlJournal.Create(journalPath, manifest);
-        var journal = new TrackingJournal(files);
-        var engine = new SimulationEngine(manifest, journal, handlers, reducer);
-        foreach (var command in commands)
-            engine.Submit(command);
-        engine.RunUntil(new SimTime(configuration.UntilMicroseconds));
-        return Report(engine.GetCheckpoint(), journal.Position, journal.RejectedCommands);
+        var result = ExecuteModel(configuration, ModelVersion, CanonicalJson.Hash(configuration), journalPath);
+        return Report(result.Checkpoint, result.Position, result.Diagnostics);
     }
 
     internal static int Replay(string journalPath)
     {
+        var result = ReplayModel(journalPath, ModelVersion);
+        return Report(result.Checkpoint, result.Position, result.Diagnostics);
+    }
+
+    private static ScenarioRun ExecuteModel(Gate2ScenarioConfiguration configuration, string modelVersion,
+        string scenarioHash, string journalPath, FleetDefinition? fleetDefinition = null)
+    {
+        var (handlers, reducer, planners) = CreateModel(configuration.RecipeCatalog, fleetDefinition is not null);
+        var commands = BuildCommands(configuration, fleetDefinition);
+        foreach (var command in commands)
+            if (!handlers.ContainsKey(command.Type))
+                throw new ScenarioConfigurationException($"Unknown {(fleetDefinition is null ? "Gate 2" : "Gate 3A")} command '{command.Type}'.");
+
+        var manifest = new RunManifest(SimulationEngine.SchemaVersion, scenarioHash,
+            CanonicalJson.Hash(SimulationState.Empty), SimulationEngine.KernelVersion, SimulationEngine.RandomAlgorithm,
+            configuration.Seed, SimulationEngine.TimeUnit, configuration.MaxEventsPerTime, configuration.MaxDelta,
+            modelVersion);
+
+        using var files = JsonlJournal.Create(journalPath, manifest);
+        var journal = new TrackingJournal(files);
+        var engine = new SimulationEngine(manifest, journal, handlers, reducer, dispatchPlanners: planners);
+        foreach (var command in commands)
+            engine.Submit(command);
+        engine.RunUntil(new SimTime(configuration.UntilMicroseconds));
+        return new ScenarioRun(engine.GetCheckpoint(), journal.Position, journal.Diagnostics);
+    }
+
+    private static ScenarioRun ReplayModel(string journalPath, string modelVersion, bool fleetMode = false,
+        Action<CommitRecord, SimulationState>? onCommit = null)
+    {
         var journal = JsonlJournal.Read(journalPath);
-        if (journal.Manifest.ModelVersion != ModelVersion ||
+        if (journal.Manifest.ModelVersion != modelVersion ||
             journal.Manifest.SchemaVersion != SimulationEngine.SchemaVersion ||
             journal.Manifest.KernelVersion != SimulationEngine.KernelVersion ||
             journal.Manifest.RandomAlgorithm != SimulationEngine.RandomAlgorithm ||
             journal.Manifest.TimeUnit != SimulationEngine.TimeUnit ||
             journal.Manifest.InitialStateHash != CanonicalJson.Hash(SimulationState.Empty))
-            throw new InvalidDataException("The journal manifest is incompatible with the Gate 2 virtual equipment model.");
+            throw new InvalidDataException(fleetMode ? "The journal manifest is incompatible with the Gate 3A fleet model."
+                : "The journal manifest is incompatible with the Gate 2 virtual equipment model.");
 
-        var (_, reducer) = CreateModel();
-        var checkpoint = SimulationReplay.Restore(null, journal.Entries.Select(entry => entry.Record), reducer);
-        return Report(checkpoint, journal.Position, journal.Entries.Count(entry => IsRejectedExternal(entry.Record)));
+        var (_, reducer, _) = CreateModel(fleetMode: fleetMode);
+        var checkpoint = onCommit is null
+            ? SimulationReplay.Restore(null, journal.Entries.Select(entry => entry.Record), reducer)
+            : SimulationReplay.Restore(null, journal.Entries.Select(entry => entry.Record), reducer, onCommit);
+        var diagnostics = new RunDiagnostics();
+        foreach (var entry in journal.Entries)
+            diagnostics.Observe(entry.Record);
+        return new ScenarioRun(checkpoint, journal.Position, diagnostics);
     }
 
-    private static (IReadOnlyDictionary<string, ICommandHandler>, IStateReducer) CreateModel(ImmutableArray<string>? recipes = null)
+    private static (IReadOnlyDictionary<string, ICommandHandler>, IStateReducer, ImmutableArray<IDispatchPlanner>) CreateModel(
+        ImmutableArray<string>? recipes = null, bool fleetMode = false)
     {
         var material = new MaterialModule();
         var equipment = new EquipmentModule(material, new EapReportLink(), recipes is { } catalog ? new CatalogValidator(catalog) : null);
-        var amhs = new AmhsModule(material, equipment);
         var eap = new EapModule(equipment);
         var handlers = ImmutableDictionary.CreateBuilder<string, ICommandHandler>(StringComparer.Ordinal);
         handlers.AddRange(material.Handlers);
         handlers.AddRange(equipment.Handlers);
-        handlers.AddRange(amhs.Handlers);
         handlers.AddRange(eap.Handlers);
-        return (handlers.ToImmutable(), new Gate2Reducer(material, new EquipmentReducer(), amhs, eap));
+        if (fleetMode)
+        {
+            var fleet = new FleetModule(material, equipment);
+            var mcs = new McsModule(fleet);
+            handlers.AddRange(fleet.Handlers);
+            handlers.AddRange(mcs.Handlers);
+            return (handlers.ToImmutable(), new ScenarioReducer(material, new EquipmentReducer(), fleet, eap, "fleet", mcs),
+                [mcs, fleet]);
+        }
+
+        var amhs = new AmhsModule(material, equipment);
+        handlers.AddRange(amhs.Handlers);
+        return (handlers.ToImmutable(), new ScenarioReducer(material, new EquipmentReducer(), amhs, eap, "amhs"), []);
     }
 
-    private static ImmutableArray<CommandEnvelope> BuildCommands(Gate2ScenarioConfiguration configuration)
+    private static ImmutableArray<CommandEnvelope> BuildCommands(Gate2ScenarioConfiguration configuration, FleetDefinition? fleet)
     {
+        string source = fleet is null ? InitializationSource : FleetInitializationSource;
         var commands = ImmutableArray.CreateBuilder<CommandEnvelope>();
-        commands.Add(Seed("seed/material", MaterialModule.SeedCommand, MaterialModule.StateKey, configuration.Material));
+        commands.Add(Seed("seed/material", MaterialModule.SeedCommand, MaterialModule.StateKey, configuration.Material, source));
         foreach (var equipment in configuration.Equipment)
-            commands.Add(Seed($"seed/equipment/{equipment.Id.Value}", EquipmentCommands.Configure, equipment.Id.Value, equipment));
+            commands.Add(Seed($"seed/equipment/{equipment.Id.Value}", EquipmentCommands.Configure, equipment.Id.Value, equipment, source));
+        if (fleet is not null)
+            commands.Add(Seed("seed/fleet", FleetCommands.Configure, FleetModule.StateKey, fleet, source));
         if (configuration.Amhs is { } amhs)
-            commands.Add(Seed("seed/amhs", AmhsCommands.Configure, AmhsModule.StateKey, amhs));
+            commands.Add(Seed("seed/amhs", AmhsCommands.Configure, AmhsModule.StateKey, amhs, source));
         if (configuration.Eap is { } eap)
-            commands.Add(Seed("seed/eap", EapModule.Configure, EapModule.StateKey, eap));
+            commands.Add(Seed("seed/eap", EapModule.Configure, EapModule.StateKey, eap, source));
 
         foreach (var command in configuration.Commands)
         {
             if (command.Type is MaterialModule.SeedCommand or EquipmentCommands.Configure or AmhsCommands.Configure or
                 EquipmentCommands.Finish or EquipmentCommands.CompleteTransfer or "equipment.advance-job" or "amhs.advance" or "amhs.timeout" or
                 "equipment.batch.evaluate" or "equipment.metrology.finish" ||
-                command.Type.StartsWith("eap.", StringComparison.Ordinal) && command.Type != EapModule.Send)
+                command.Type.StartsWith("eap.", StringComparison.Ordinal) && command.Type != EapModule.Send ||
+                command.Type.StartsWith("fleet.", StringComparison.Ordinal) && !IsExternalFleetCommand(command.Type) ||
+                command.Type.StartsWith("mcs.", StringComparison.Ordinal) && !IsExternalMcsCommand(command.Type))
                 throw new ScenarioConfigurationException($"'{command.Type}' must come from the configured model or an internal timer.");
             commands.Add(command);
         }
         return commands.ToImmutable();
     }
 
-    private static CommandEnvelope Seed<T>(string id, string type, string target, T payload) =>
-        new(id, type, 1, target, "gate2-seed", default, EventPhase.Completion,
+    private static CommandEnvelope Seed<T>(string id, string type, string target, T payload, string source) =>
+        new(id, type, 1, target, source, default, EventPhase.Completion,
             CanonicalJson.Deserialize<JsonElement>(CanonicalJson.Serialize(payload)));
 
-    private static bool IsRejectedExternal(CommitRecord record) =>
-        record.Kind == CommitKind.Execution && record.Outcome == CommitOutcome.Rejected &&
-        record.Trigger?.Command.CausationId is null;
-
-    private static int Report(SimulationCheckpoint checkpoint, JournalPosition position, int rejected)
+    private static int Report(SimulationCheckpoint checkpoint, JournalPosition position, RunDiagnostics diagnostics)
     {
         var equipment = checkpoint.State.Values.Where(pair => pair.Key.StartsWith("equipment/", StringComparison.Ordinal))
             .Select(pair => CanonicalJson.Deserialize<EquipmentState>(pair.Value)).ToArray();
         var material = checkpoint.State.Get(MaterialModule.StateKey) is { } ledger
             ? CanonicalJson.Deserialize<MaterialState>(ledger) : MaterialState.Empty;
-        var transport = checkpoint.State.Get(AmhsModule.StateKey) is { } amhs
-            ? CanonicalJson.Deserialize<AmhsState>(amhs).Active : null;
+        var amhs = checkpoint.State.Get(AmhsModule.StateKey) is { } transportState
+            ? CanonicalJson.Deserialize<AmhsState>(transportState) : null;
+        var transport = amhs?.Active;
         var jobs = equipment.Select(tool => checkpoint.State.Get(EquipmentJobs.Key(tool.Definition.Id)))
             .OfType<JsonElement>().Select(CanonicalJson.Deserialize<EquipmentJobs>).ToArray();
         var host = checkpoint.State.Get(EapModule.StateKey) is { } link ? CanonicalJson.Deserialize<EapState>(link) : null;
@@ -123,14 +158,16 @@ internal static class Gate2ScenarioRunner
             tool.Robots.Any(robot => robot.Transfer is not null)) || !material.WaferReservations.IsEmpty ||
             transport is not null || !material.CarrierReservations.IsEmpty ||
             jobs.Any(ledger => ledger.ControlJobs.Any(job => job.Status is ControlJobStatus.Running or ControlJobStatus.Queued) ||
-                ledger.ProcessJobs.Any(job => job.Status == ProcessJobStatus.Created)) ||
+                ledger.ProcessJobs.Any(job => job.Status is ProcessJobStatus.Created or ProcessJobStatus.Queued or ProcessJobStatus.Running)) ||
             host?.Transactions.Any(transaction => transaction.State == HostRequestState.Pending) == true ||
             behaviors.Any(EquipmentModule.IsSpecialBusy);
 
-        bool failed = rejected > 0 || jobs.Any(ledger => ledger.ControlJobs.Any(job =>
-            job.Status is ControlJobStatus.Failed or ControlJobStatus.Aborted)) ||
-            host?.Transactions.Any(transaction => transaction.State is HostRequestState.Rejected or HostRequestState.TimedOut) == true ||
-            behaviors.Any(state => state.Batches.Any(batch => batch.Status == SpecialRunStatus.Expired) ||
+        // A refusal or missing reply describes a request, even if later work succeeds.
+        // The run status follows accepted work and any state still requiring recovery.
+        bool failed = diagnostics.RejectedInitializationCommands > 0 || jobs.Any(ledger =>
+            ledger.ControlJobs.Any(job => job.Status is ControlJobStatus.Failed or ControlJobStatus.Aborted) ||
+            ledger.ProcessJobs.Any(job => job.Status is ProcessJobStatus.Failed or ProcessJobStatus.Aborted)) ||
+            behaviors.Any(state => state.Batches.Any(batch => batch.Status is SpecialRunStatus.Expired or SpecialRunStatus.Aborted) ||
                 state.Samples.Any(sample => sample.Status == SpecialRunStatus.Aborted));
         string status = failed ? "failed"
             : recoveryRequired ? "recoverable"
@@ -141,7 +178,12 @@ internal static class Gate2ScenarioRunner
         Console.WriteLine(Encoding.UTF8.GetString(CanonicalJson.Serialize(new
         {
             status,
-            rejectedCommands = rejected,
+            rejectedCommands = diagnostics.RejectedCommands,
+            rejectedInitializationCommands = diagnostics.RejectedInitializationCommands,
+            hostRejectedRequests = host?.Transactions.Count(transaction => transaction.State == HostRequestState.Rejected) ?? 0,
+            hostTimedOutRequests = host?.Transactions.Count(transaction => transaction.State == HostRequestState.TimedOut) ?? 0,
+            e84RecoveryEvents = diagnostics.E84RecoveryEvents,
+            cancelledTransfers = amhs?.Executions.Count(execution => execution.Phase == TransferPhase.Cancelled) ?? 0,
             commitSequence = checkpoint.CommitSequence,
             nowMicroseconds = checkpoint.Now.Microseconds,
             pendingCount = checkpoint.Pending.Length,
@@ -162,14 +204,33 @@ internal static class Gate2ScenarioRunner
     private sealed class TrackingJournal(ICommitJournal journal) : ICommitJournal
     {
         public JournalPosition Position => journal.Position;
-        public int RejectedCommands { get; private set; }
+        public RunDiagnostics Diagnostics { get; } = new();
 
         public JournalPosition Append(CommitRecord record)
         {
             var position = journal.Append(record);
-            if (IsRejectedExternal(record))
-                RejectedCommands++;
+            Diagnostics.Observe(record);
             return position;
+        }
+    }
+
+    private sealed class RunDiagnostics
+    {
+        public long RejectedCommands { get; private set; }
+        public long RejectedInitializationCommands { get; private set; }
+        public long E84RecoveryEvents { get; private set; }
+
+        public void Observe(CommitRecord record)
+        {
+            E84RecoveryEvents += record.Facts.Count(fact => fact.Module == "amhs" && fact.Type == AmhsModule.RecoveryRequiredFact);
+            if (record.Kind != CommitKind.Execution || record.Outcome != CommitOutcome.Rejected ||
+                record.Trigger?.Command is not { CausationId: null } command)
+                return;
+
+            if (command.Source is InitializationSource or FleetInitializationSource)
+                RejectedInitializationCommands++;
+            else
+                RejectedCommands++;
         }
     }
 
@@ -179,15 +240,19 @@ internal static class Gate2ScenarioRunner
             recipes.Contains(recipeId, StringComparer.Ordinal) ? null : "The recipe is not present in the scenario catalog.";
     }
 
-    private sealed class Gate2Reducer(IStateReducer material, IStateReducer equipment, IStateReducer amhs, IStateReducer eap) : IStateReducer
+    private sealed record ScenarioRun(SimulationCheckpoint Checkpoint, JournalPosition Position, RunDiagnostics Diagnostics);
+
+    private sealed class ScenarioReducer(IStateReducer material, IStateReducer equipment,
+        IStateReducer amhs, IStateReducer eap, string transportModule, IStateReducer? mcs = null) : IStateReducer
     {
         public SimulationState Apply(Fact fact, SimulationState state) => fact.Module switch
         {
             "material" => material.Apply(fact, state),
             "equipment" => equipment.Apply(fact, state),
-            "amhs" => amhs.Apply(fact, state),
+            "mcs" when mcs is not null => mcs.Apply(fact, state),
+            _ when fact.Module == transportModule => amhs.Apply(fact, state),
             "eap" => eap.Apply(fact, state),
-            _ => throw new InvalidDataException($"The Gate 2 reducer cannot apply '{fact.Module}' facts.")
+            _ => throw new InvalidDataException($"The scenario reducer cannot apply '{fact.Module}' facts.")
         };
     }
 }

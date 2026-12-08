@@ -150,7 +150,7 @@ public sealed class EapModule(IEquipmentCommunicationEndpoint equipment) : IComm
         if (observation.Carrier is { } port)
         {
             var old = host.Carriers.SingleOrDefault(item => item.Equipment == port.Equipment && item.Port == port.Port);
-            if (old is null || port.ObservedAt >= old.ObservedAt)
+            if (old is null || IsNewCarrierObservation(old, port))
                 host = host with { Carriers = old is null ? host.Carriers.Add(port) : host.Carriers.Replace(old, port) };
         }
 
@@ -170,6 +170,15 @@ public sealed class EapModule(IEquipmentCommunicationEndpoint equipment) : IComm
         return host with { SubstrateHistory = [.. history.OrderBy(item => item.ObservedAt).ThenBy(item => item.Version)
             .ThenBy(item => item.Equipment.Value, StringComparer.Ordinal).ThenBy(item => item.Wafer.Value, StringComparer.Ordinal)] };
     }
+
+    private static bool IsNewCarrierObservation(CarrierObservation prior, CarrierObservation incoming) =>
+        (prior.SourceStateVersion, incoming.SourceStateVersion) switch
+        {
+            ({ } previous, { } next) => next > previous,
+            (not null, null) => false,
+            // Legacy journals preserve their original equal-timestamp arrival order.
+            _ => incoming.ObservedAt >= prior.ObservedAt
+        };
 
     private static HostTransaction? FindPending(EapState state, string id) =>
         state.Transactions.SingleOrDefault(item => item.Request.RequestId == id && item.State == HostRequestState.Pending);
