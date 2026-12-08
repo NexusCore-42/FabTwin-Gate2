@@ -89,6 +89,16 @@ public sealed partial class EquipmentModule : IE84EquipmentEndpoint
         Readiness = PortTransferReadiness.Ready, Recovery = PortRecovery.Clear
     };
 
+    public bool CanUnload(IReadView view, EquipmentId equipmentId, LoadPortId portId, CarrierId carrier)
+    {
+        if (Read(view, equipmentId) is not { } tool || ReadLoadPort(view, equipmentId, portId) is not { } observed ||
+            observed.Occupant != carrier || observed.Port.AccessMode != PortAccessMode.Automatic)
+            return false;
+        var material = _material.Read(view);
+        var verified = CurrentVerification(view, equipmentId, portId, material, carrier);
+        return PortIsReady(tool, portId) && !verified.AccessGranted && SafeToUnload(tool, material, view, carrier);
+    }
+
     private static bool SafeToUnload(EquipmentState equipment, MaterialState material, IReadView view, CarrierId carrier) =>
         !HoldsCarrier(view, equipment.Definition.Id, carrier) &&
         equipment.Chambers.All(chamber => chamber.Work is null) &&
