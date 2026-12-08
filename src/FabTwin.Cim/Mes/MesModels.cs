@@ -16,7 +16,10 @@ public sealed record ProductionLot(LotDefinition Definition, CarrierLocation Hom
     SimTime? ReleasedAt = null, SimTime? FinishedAt = null, string? CurrentVisitId = null,
     LotState? BeforeHold = null, string? Reason = null);
 
-public sealed record MesState(ImmutableArray<RouteDefinition> Routes, ImmutableArray<ProductionLot> Lots);
+public sealed record MesState(ImmutableArray<RouteDefinition> Routes, ImmutableArray<ProductionLot> Lots)
+{
+    public ImmutableArray<OperationVisit> Visits { get; init; } = [];
+}
 
 public sealed record ConfigureMes(ImmutableArray<RouteDefinition> Routes);
 public sealed record LotAction(string LotId, long? ExpectedVersion = null, string? Reason = null);
@@ -29,4 +32,5 @@ public static class MesCommands
     public const string Hold = "mes.hold";
     public const string ReleaseHold = "mes.release-hold";
     public const string Cancel = "mes.cancel";
+    internal const string OpenVisit = "mes.open-visit";
 }

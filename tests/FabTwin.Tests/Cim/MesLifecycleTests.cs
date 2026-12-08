@@ -166,10 +166,13 @@ public sealed class MesLifecycleTests
         test.AssertReplay();
     }
 
-    private static LotDefinition ValidLot() =>
+    internal static LotDefinition ValidLot() =>
         new("lot-a", "product-a", "route-a", 1, 4, new(6), First, [FirstWafer, SecondWafer]);
 
-    private sealed class Fixture
+    internal static LotDefinition SecondLot() =>
+        ValidLot() with { Id = "lot-b", Carrier = Second, Wafers = [ForeignWafer] };
+
+    internal sealed class Fixture
     {
         internal const string ReserveCarrierCommand = "test.reserve-carrier";
         internal const string PickUpCommand = "test.pick-up";
@@ -180,7 +183,7 @@ public sealed class MesLifecycleTests
         public MesState State => Read<MesState>(MesModule.StateKey);
         public MaterialState Ledger => Read<MaterialState>(MaterialModule.StateKey);
 
-        public Fixture()
+        public Fixture(bool withPlanner = false, params OperationDefinition[] operations)
         {
             var material = new MaterialModule();
             var mes = new MesModule(material);
@@ -192,15 +195,17 @@ public sealed class MesLifecycleTests
             var manifest = new RunManifest(SimulationEngine.SchemaVersion, CanonicalJson.Hash("mes-lifecycle"),
                 CanonicalJson.Hash(SimulationState.Empty), SimulationEngine.KernelVersion, SimulationEngine.RandomAlgorithm,
                 641, SimulationEngine.TimeUnit, 1_000, 50);
-            Engine = new SimulationEngine(manifest, _journal, handlers, _reducer);
+            Engine = new SimulationEngine(manifest, _journal, handlers, _reducer,
+                dispatchPlanners: withPlanner ? [mes] : null);
             Submit("material", MaterialModule.SeedCommand, new MaterialSeed(
                 [new(First, 25, FirstHome), new(Second, 25, SecondHome)],
                 [new(FirstWafer, new(WaferLocationKind.CarrierSlot, First.Value, "", 1)),
                     new(SecondWafer, new(WaferLocationKind.CarrierSlot, First.Value, "", 4)),
                     new(ForeignWafer, new(WaferLocationKind.CarrierSlot, Second.Value, "", 1))], [],
                 [FirstHome, SecondHome, Vehicle, Buffer]), 0, EventPhase.Completion);
-            Submit("mes", MesCommands.Configure, new ConfigureMes(
-                [new("route-a", 1, ["product-a"], [new("op-01", "etch", "etch-a")])]), 0, EventPhase.Completion);
+            var route = new RouteDefinition("route-a", 1, ["product-a"],
+                operations.Length == 0 ? [new("op-01", "etch", "etch-a")] : [.. operations]);
+            Submit("mes", MesCommands.Configure, new ConfigureMes([route]), 0, EventPhase.Completion);
         }
 
         public void Submit<T>(string id, string type, T body, long at, EventPhase phase = EventPhase.Domain) =>
@@ -209,6 +214,8 @@ public sealed class MesLifecycleTests
 
         public CommitRecord Execution(string id) =>
             _journal.Records.Single(record => record.Trigger?.Command.CommandId == id);
+
+        public IReadOnlyList<CommitRecord> Records => _journal.Records;
 
         public void AssertReplay() => Assert.Equal(CanonicalJson.Hash(Engine.GetCheckpoint()),
             CanonicalJson.Hash(SimulationReplay.Restore(null, _journal.Records, _reducer)));
