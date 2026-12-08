@@ -15,10 +15,11 @@ public sealed partial class MesModule(IMaterialTransitions material, IDispatchRe
     public const string HeldFact = "LotHeld";
     public const string HoldReleasedFact = "LotHoldReleased";
     public const string CancelledFact = "LotCancelled";
+    public const string ProductionHeldFact = "LotProductionHeld";
 
     public IReadOnlyDictionary<string, ICommandHandler> Handlers =>
         new[] { MesCommands.Configure, MesCommands.Admit, MesCommands.Release, MesCommands.Hold,
-            MesCommands.ReleaseHold, MesCommands.Cancel, MesCommands.OpenVisit, MesCommands.Dispatch }
+            MesCommands.ReleaseHold, MesCommands.Cancel, MesCommands.OpenVisit, MesCommands.Dispatch, MesCommands.Advance }
             .ToImmutableDictionary(type => type, _ => (ICommandHandler)this, StringComparer.Ordinal);
 
     public static MesState? Read(IReadView view) => view.Get(StateKey) is { } value
@@ -40,6 +41,8 @@ public sealed partial class MesModule(IMaterialTransitions material, IDispatchRe
             string.IsNullOrWhiteSpace(tool.Group) || string.IsNullOrWhiteSpace(tool.Equipment.Value) ||
             string.IsNullOrWhiteSpace(tool.Port.Value)) || tools.Distinct().Count() != tools.Length))
             return "RTD resource bindings must be unique and name a group, tool, and port.";
+        if (config.Transport is { Timeout.Microseconds: 0 })
+            return "The production transport timeout must be positive.";
         return null;
     }
 
@@ -82,6 +85,14 @@ public sealed partial class MesModule(IMaterialTransitions material, IDispatchRe
                 draft.Reject("Only the dispatch planner may submit a production decision.");
             else
                 CommitDispatch(state, CanonicalJson.Deserialize<DispatchTicket>(command.Payload), view, draft);
+            return;
+        }
+        if (command.Type == MesCommands.Advance)
+        {
+            if (command.CausationId is null)
+                draft.Reject("Only the production planner may advance a visit.");
+            else
+                AdvanceVisit(state, CanonicalJson.Deserialize<VisitTicket>(command.Payload), view, draft);
             return;
         }
 
@@ -129,7 +140,8 @@ public sealed partial class MesModule(IMaterialTransitions material, IDispatchRe
             var configuration = CanonicalJson.Deserialize<ConfigureMes>(fact.Payload);
             if (Validate(configuration) is { } error)
                 throw new InvalidDataException(error);
-            return state.Set(StateKey, Encode(new MesState(configuration.Routes, []) { Tools = configuration.Tools ?? [] }));
+            return state.Set(StateKey, Encode(new MesState(configuration.Routes, [])
+                { Tools = configuration.Tools ?? [], Transport = configuration.Transport }));
         }
         if (current is not { } value)
             throw new InvalidDataException("MES must be configured before applying lot facts.");
@@ -150,6 +162,9 @@ public sealed partial class MesModule(IMaterialTransitions material, IDispatchRe
             HeldFact => before?.Status is LotState.Released or LotState.WaitingDispatch or LotState.InProduction &&
                 next.Status == LotState.Held && next.BeforeHold == before.Status && !string.IsNullOrWhiteSpace(next.Reason),
             HoldReleasedFact => before?.Status == LotState.Held && next.Status == before.BeforeHold && next.BeforeHold is null,
+            ProductionHeldFact => before?.Status is LotState.InProduction or LotState.Held && next.Status == LotState.Held &&
+                next.BeforeHold is null && !string.IsNullOrWhiteSpace(next.Reason) &&
+                mes.Visits.Any(visit => visit.Id == next.CurrentVisitId && visit.Status == VisitState.Held),
             CancelledFact => before?.Status is LotState.Created or LotState.Released or LotState.WaitingDispatch or LotState.Held &&
                 next.Status == LotState.Cancelled && next.FinishedAt == fact.OccurredAt,
             LotCompletedFact => before?.Status is LotState.InProduction or LotState.Held &&

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using FabTwin.Amhs;
 using FabTwin.Cim.Mcs;
+using FabTwin.Cim.Mes;
 using FabTwin.Cli.Configuration;
 using FabTwin.Contracts;
 using FabTwin.Contracts.Gate2;
@@ -33,13 +34,14 @@ internal static partial class Gate2ScenarioRunner
     }
 
     private static ScenarioRun ExecuteModel(Gate2ScenarioConfiguration configuration, string modelVersion,
-        string scenarioHash, string journalPath, FleetDefinition? fleetDefinition = null)
+        string scenarioHash, string journalPath, FleetDefinition? fleetDefinition = null, Gate3bScenarioConfiguration? production = null)
     {
-        var (handlers, reducer, planners) = CreateModel(configuration.RecipeCatalog, fleetDefinition is not null);
-        var commands = BuildCommands(configuration, fleetDefinition);
+        var (handlers, reducer, planners) = CreateModel(configuration.RecipeCatalog, fleetDefinition is not null, production is not null);
+        var commands = BuildCommands(configuration, fleetDefinition, production);
+        var gate = production is not null ? "Gate 3B" : fleetDefinition is not null ? "Gate 3A" : "Gate 2";
         foreach (var command in commands)
             if (!handlers.ContainsKey(command.Type))
-                throw new ScenarioConfigurationException($"Unknown {(fleetDefinition is null ? "Gate 2" : "Gate 3A")} command '{command.Type}'.");
+                throw new ScenarioConfigurationException($"Unknown {gate} command '{command.Type}'.");
 
         var manifest = new RunManifest(SimulationEngine.SchemaVersion, scenarioHash,
             CanonicalJson.Hash(SimulationState.Empty), SimulationEngine.KernelVersion, SimulationEngine.RandomAlgorithm,
@@ -56,7 +58,7 @@ internal static partial class Gate2ScenarioRunner
     }
 
     private static ScenarioRun ReplayModel(string journalPath, string modelVersion, bool fleetMode = false,
-        Action<CommitRecord, SimulationState>? onCommit = null)
+        Action<CommitRecord, SimulationState>? onCommit = null, bool productionMode = false)
     {
         var journal = JsonlJournal.Read(journalPath);
         if (journal.Manifest.ModelVersion != modelVersion ||
@@ -65,10 +67,11 @@ internal static partial class Gate2ScenarioRunner
             journal.Manifest.RandomAlgorithm != SimulationEngine.RandomAlgorithm ||
             journal.Manifest.TimeUnit != SimulationEngine.TimeUnit ||
             journal.Manifest.InitialStateHash != CanonicalJson.Hash(SimulationState.Empty))
-            throw new InvalidDataException(fleetMode ? "The journal manifest is incompatible with the Gate 3A fleet model."
-                : "The journal manifest is incompatible with the Gate 2 virtual equipment model.");
+            throw new InvalidDataException(productionMode ? "The journal manifest is incompatible with the Gate 3B production model."
+                : fleetMode ? "The journal manifest is incompatible with the Gate 3A fleet model."
+                    : "The journal manifest is incompatible with the Gate 2 virtual equipment model.");
 
-        var (_, reducer, _) = CreateModel(fleetMode: fleetMode);
+        var (_, reducer, _) = CreateModel(fleetMode: fleetMode, productionMode: productionMode);
         var checkpoint = onCommit is null
             ? SimulationReplay.Restore(null, journal.Entries.Select(entry => entry.Record), reducer)
             : SimulationReplay.Restore(null, journal.Entries.Select(entry => entry.Record), reducer, onCommit);
@@ -79,7 +82,7 @@ internal static partial class Gate2ScenarioRunner
     }
 
     private static (IReadOnlyDictionary<string, ICommandHandler>, IStateReducer, ImmutableArray<IDispatchPlanner>) CreateModel(
-        ImmutableArray<string>? recipes = null, bool fleetMode = false)
+        ImmutableArray<string>? recipes = null, bool fleetMode = false, bool productionMode = false)
     {
         var material = new MaterialModule();
         var equipment = new EquipmentModule(material, new EapReportLink(), recipes is { } catalog ? new CatalogValidator(catalog) : null);
@@ -94,6 +97,13 @@ internal static partial class Gate2ScenarioRunner
             var mcs = new McsModule(fleet);
             handlers.AddRange(fleet.Handlers);
             handlers.AddRange(mcs.Handlers);
+            if (productionMode)
+            {
+                var mes = new MesModule(material, new Gate3bDispatchResources());
+                handlers.AddRange(mes.Handlers);
+                return (handlers.ToImmutable(), new ScenarioReducer(material, new EquipmentReducer(), fleet, eap, "fleet", mcs, mes),
+                    [mcs, mes, fleet]);
+            }
             return (handlers.ToImmutable(), new ScenarioReducer(material, new EquipmentReducer(), fleet, eap, "fleet", mcs),
                 [mcs, fleet]);
         }
@@ -103,9 +113,10 @@ internal static partial class Gate2ScenarioRunner
         return (handlers.ToImmutable(), new ScenarioReducer(material, new EquipmentReducer(), amhs, eap, "amhs"), []);
     }
 
-    private static ImmutableArray<CommandEnvelope> BuildCommands(Gate2ScenarioConfiguration configuration, FleetDefinition? fleet)
+    private static ImmutableArray<CommandEnvelope> BuildCommands(Gate2ScenarioConfiguration configuration, FleetDefinition? fleet,
+        Gate3bScenarioConfiguration? production)
     {
-        string source = fleet is null ? InitializationSource : FleetInitializationSource;
+        string source = production is not null ? ProductionInitializationSource : fleet is null ? InitializationSource : FleetInitializationSource;
         var commands = ImmutableArray.CreateBuilder<CommandEnvelope>();
         commands.Add(Seed("seed/material", MaterialModule.SeedCommand, MaterialModule.StateKey, configuration.Material, source));
         foreach (var equipment in configuration.Equipment)
@@ -116,6 +127,12 @@ internal static partial class Gate2ScenarioRunner
             commands.Add(Seed("seed/amhs", AmhsCommands.Configure, AmhsModule.StateKey, amhs, source));
         if (configuration.Eap is { } eap)
             commands.Add(Seed("seed/eap", EapModule.Configure, EapModule.StateKey, eap, source));
+        if (production is not null)
+        {
+            commands.Add(Seed("seed/mes", MesCommands.Configure, MesModule.StateKey, production.Mes, source));
+            foreach (var lot in production.Lots)
+                commands.Add(Seed($"seed/lot/{lot.Id}", MesCommands.Admit, MesModule.StateKey, lot, source));
+        }
 
         foreach (var command in configuration.Commands)
         {
@@ -124,7 +141,9 @@ internal static partial class Gate2ScenarioRunner
                 "equipment.batch.evaluate" or "equipment.metrology.finish" ||
                 command.Type.StartsWith("eap.", StringComparison.Ordinal) && command.Type != EapModule.Send ||
                 command.Type.StartsWith("fleet.", StringComparison.Ordinal) && !IsExternalFleetCommand(command.Type) ||
-                command.Type.StartsWith("mcs.", StringComparison.Ordinal) && !IsExternalMcsCommand(command.Type))
+                command.Type.StartsWith("mcs.", StringComparison.Ordinal) && !IsExternalMcsCommand(command.Type) ||
+                command.Type.StartsWith("mes.", StringComparison.Ordinal) &&
+                    (production is null || !IsExternalProductionCommand(command.Type)))
                 throw new ScenarioConfigurationException($"'{command.Type}' must come from the configured model or an internal timer.");
             commands.Add(command);
         }
@@ -227,7 +246,7 @@ internal static partial class Gate2ScenarioRunner
                 record.Trigger?.Command is not { CausationId: null } command)
                 return;
 
-            if (command.Source is InitializationSource or FleetInitializationSource)
+            if (command.Source is InitializationSource or FleetInitializationSource or ProductionInitializationSource)
                 RejectedInitializationCommands++;
             else
                 RejectedCommands++;
@@ -243,13 +262,14 @@ internal static partial class Gate2ScenarioRunner
     private sealed record ScenarioRun(SimulationCheckpoint Checkpoint, JournalPosition Position, RunDiagnostics Diagnostics);
 
     private sealed class ScenarioReducer(IStateReducer material, IStateReducer equipment,
-        IStateReducer amhs, IStateReducer eap, string transportModule, IStateReducer? mcs = null) : IStateReducer
+        IStateReducer amhs, IStateReducer eap, string transportModule, IStateReducer? mcs = null, IStateReducer? mes = null) : IStateReducer
     {
         public SimulationState Apply(Fact fact, SimulationState state) => fact.Module switch
         {
             "material" => material.Apply(fact, state),
             "equipment" => equipment.Apply(fact, state),
             "mcs" when mcs is not null => mcs.Apply(fact, state),
+            "mes" when mes is not null => mes.Apply(fact, state),
             _ when fact.Module == transportModule => amhs.Apply(fact, state),
             "eap" => eap.Apply(fact, state),
             _ => throw new InvalidDataException($"The scenario reducer cannot apply '{fact.Module}' facts.")
