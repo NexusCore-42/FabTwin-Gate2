@@ -5,7 +5,7 @@ using FabTwin.Contracts.Gate2;
 
 namespace FabTwin.Material;
 
-public sealed partial class MaterialModule : IMaterialCarrierTransitions, IStateReducer
+public sealed partial class MaterialModule : FabTwin.Contracts.Logistics.IFleetMaterialPort, IStateReducer
 {
     public const string StateKey = "material/ledger";
     public const string SeedCommand = "material.seed";
@@ -75,6 +75,7 @@ public sealed partial class MaterialModule : IMaterialCarrierTransitions, IState
             case CarrierReservedFact:
             case CarrierMovedFact:
             case CarrierReleasedFact:
+            case CarrierRetargetedFact:
                 if (current is null)
                     throw new InvalidDataException("Material must be initialized before transporting carriers.");
                 material = ApplyCarrierFact(fact, ReadMaterial(current));

@@ -11,7 +11,7 @@ using static FabTwin.Cli.Configuration.ScenarioConfiguration;
 
 namespace FabTwin.Cli.Configuration;
 
-public sealed record Gate2ScenarioConfiguration(
+public sealed partial record Gate2ScenarioConfiguration(
     ulong Seed,
     long UntilMicroseconds,
     int MaxEventsPerTime,
@@ -25,24 +25,41 @@ public sealed record Gate2ScenarioConfiguration(
 {
     private static readonly string[] Sections = ["equipment", "carrierPositions", "carriers", "wafers", "commands", "amhs", "eap", "recipes", "archetypes"];
 
-    public static Gate2ScenarioConfiguration Load(string path)
+    public static Gate2ScenarioConfiguration Load(string path) => LoadDocument(path, fleetMode: false).Scenario;
+
+    public static Gate2ScenarioConfiguration Parse(string yaml) => ParseDocument(yaml, null, fleetMode: false).Scenario;
+
+    internal static Gate3aScenarioConfiguration LoadFleet(string path)
+    {
+        var (scenario, fleet) = LoadDocument(path, fleetMode: true);
+        return new Gate3aScenarioConfiguration(scenario, fleet!);
+    }
+
+    internal static Gate3aScenarioConfiguration ParseFleet(string yaml)
+    {
+        var (scenario, fleet) = ParseDocument(yaml, null, fleetMode: true);
+        return new Gate3aScenarioConfiguration(scenario, fleet!);
+    }
+
+    private static (Gate2ScenarioConfiguration Scenario, FleetDefinition? Fleet) LoadDocument(string path, bool fleetMode)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         var source = Path.GetFullPath(path);
-        return Parse(ReadFile(source), reference => ReadFile(Path.GetFullPath(reference, Path.GetDirectoryName(source)!)));
+        return ParseDocument(ReadFile(source), reference => ReadFile(Path.GetFullPath(reference, Path.GetDirectoryName(source)!)), fleetMode);
 
         static string ReadFile(string file) => File.ReadAllText(file, new UTF8Encoding(false, true));
     }
 
-    public static Gate2ScenarioConfiguration Parse(string yaml) => Parse(yaml, null);
-
-    private static Gate2ScenarioConfiguration Parse(string yaml, Func<string, string>? loadReference)
+    private static (Gate2ScenarioConfiguration Scenario, FleetDefinition? Fleet) ParseDocument(
+        string yaml, Func<string, string>? loadReference, bool fleetMode)
     {
         ArgumentNullException.ThrowIfNull(yaml);
-        var (scalars, sections) = ReadDocument(yaml);
+        var (scalars, sections) = ReadDocument(yaml, fleetMode);
         var schema = Required(scalars, "schemaVersion");
-        if (ReadNonnegativeInt64(schema, "schemaVersion") != 2)
-            throw new ScenarioConfigurationException("Gate 2 requires schemaVersion 2.", schema.Line);
+        int schemaVersion = fleetMode ? 3 : 2;
+        string gate = fleetMode ? "Gate 3A" : "Gate 2";
+        if (ReadNonnegativeInt64(schema, "schemaVersion") != schemaVersion)
+            throw new ScenarioConfigurationException(FormattableString.Invariant($"{gate} requires schemaVersion {schemaVersion}."), schema.Line);
         var seed = Required(scalars, "seed");
         if (!ulong.TryParse(StripPlainComment(seed.Text), NumberStyles.None, CultureInfo.InvariantCulture, out var seedValue))
             throw new ScenarioConfigurationException("seed must be a decimal unsigned 64-bit integer.", seed.Line);
@@ -57,7 +74,7 @@ public sealed record Gate2ScenarioConfiguration(
         var equipment = ReadSection(sections, "equipment").Concat(ReadReference("toolsFile", "equipment"))
             .Select(row => ParseEquipment(row, profiles)).ToImmutableArray();
         if (equipment.IsEmpty)
-            throw new ScenarioConfigurationException("Gate 2 requires at least one equipment configuration.");
+            throw new ScenarioConfigurationException($"{gate} requires at least one equipment configuration.");
         EnsureUnique(equipment.Select(item => item.Id.Value), "equipment");
         EnsureUnique(equipment.SelectMany(item => item.LoadPorts.Select(port => port.Id.Value)), "load port");
         var recipes = ReadSection(sections, "recipes").Select(row =>
@@ -72,7 +89,8 @@ public sealed record Gate2ScenarioConfiguration(
         var carrierPositions = ReadSection(sections, "carrierPositions").Select(ParseCarrierPosition).ToImmutableArray();
         var carriers = ReadSection(sections, "carriers").Select(ParseCarrier).ToImmutableArray();
         var wafers = ReadSection(sections, "wafers").Select(ParseWafer).ToImmutableArray();
-        var commands = ReadSection(sections, "commands").Select(ParseCommand).ToImmutableArray();
+        var commandSource = fleetMode ? "gate3a-scenario" : "gate2-scenario";
+        var commands = ReadSection(sections, "commands").Select(row => ParseCommand(row, commandSource)).ToImmutableArray();
         EnsureUnique(carriers.Select(item => item.Id.Value), "carrier");
         EnsureUnique(wafers.Select(item => item.Id.Value), "wafer");
         EnsureUnique(commands.Select(item => item.CommandId), "command");
@@ -80,6 +98,18 @@ public sealed record Gate2ScenarioConfiguration(
         var positions = BuildEquipmentPositions(equipment);
         if (carrierPositions.Distinct().Count() != carrierPositions.Length)
             throw new ScenarioConfigurationException("Carrier positions must be unique.");
+
+        var fleet = fleetMode ? ParseFleetDefinition(sections, equipment) : null;
+        if (fleet is not null)
+        {
+            var fleetPositions = fleet.Endpoints.Select(endpoint => endpoint.Location)
+                .Concat(fleet.Vehicles.Select(vehicle => new CarrierLocation(CarrierLocationKind.Oht, vehicle.Id, 1)))
+                .ToHashSet();
+            if (carrierPositions.Any(position => position.Kind != CarrierLocationKind.External && !fleetPositions.Contains(position)))
+                throw new ScenarioConfigurationException("A fleet carrier position must be an endpoint or a configured OHT slot.");
+            carrierPositions = [.. carrierPositions.Concat(fleet.Endpoints.Select(endpoint => endpoint.Location))
+                .Concat(fleet.Vehicles.Select(vehicle => new CarrierLocation(CarrierLocationKind.Oht, vehicle.Id, 1))).Distinct()];
+        }
 
         var legalCarrierPositions = carrierPositions.ToHashSet();
         if (carrierPositions.Any(position => position.Kind == CarrierLocationKind.LoadPort &&
@@ -108,6 +138,8 @@ public sealed record Gate2ScenarioConfiguration(
         {
             if (!legalCarrierPositions.Contains(carrier.Location) || !occupiedCarrierPositions.Add(carrier.Location))
                 throw new ScenarioConfigurationException($"Carrier '{carrier.Id.Value}' must begin in a unique configured position.");
+            if (fleet is not null && carrier.Location.Kind == CarrierLocationKind.Oht)
+                throw new ScenarioConfigurationException("Fleet vehicles must begin empty.");
         }
 
         var occupiedWaferPositions = new HashSet<WaferLocation>();
@@ -123,7 +155,7 @@ public sealed record Gate2ScenarioConfiguration(
                 throw new ScenarioConfigurationException($"Wafer '{wafer.Id.Value}' must begin in a unique valid slot.");
         }
 
-        return new Gate2ScenarioConfiguration(
+        var configuration = new Gate2ScenarioConfiguration(
             seedValue,
             ReadNonnegativeInt64(Required(scalars, "untilMicroseconds"), "untilMicroseconds"),
             ReadLimit(scalars, "maxEventsPerTime", DefaultMaxEventsPerTime, minimum: 1),
@@ -134,6 +166,7 @@ public sealed record Gate2ScenarioConfiguration(
             amhs,
             ParseEap(ReadSection(sections, "eap")),
             recipes.IsEmpty ? null : recipes);
+        return (configuration, fleet);
 
         IReadOnlyList<Row> ReadReference(string field, string section)
         {
@@ -205,7 +238,7 @@ public sealed record Gate2ScenarioConfiguration(
             new WaferLocation(kind, Text(row, "owner"), position, PositiveInt(row, "slot")));
     }
 
-    private static CommandEnvelope ParseCommand(Row row)
+    private static CommandEnvelope ParseCommand(Row row, string source)
     {
         CheckFields(row, "id", "atMicroseconds", "phase", "type", "target", "payload", "expectedVersion", "correlationId");
         var id = Text(row, "id");
@@ -218,7 +251,7 @@ public sealed record Gate2ScenarioConfiguration(
             "domain" => EventPhase.Domain,
             _ => throw new ScenarioConfigurationException("Unknown event phase.", row.Line)
         };
-        return new CommandEnvelope(id, Text(row, "type"), 1, Text(row, "target"), "gate2-scenario",
+        return new CommandEnvelope(id, Text(row, "type"), 1, Text(row, "target"), source,
             new SimTime(ReadNonnegativeInt64(Required(row.Fields, "atMicroseconds", row.Line), "atMicroseconds")),
             phase, Flow<JsonElement>(row, "payload"),
             CorrelationId: row.Fields.TryGetValue("correlationId", out var correlation) ? ReadString(correlation) : null,
@@ -312,7 +345,8 @@ public sealed record Gate2ScenarioConfiguration(
     private static List<Row> ReadSection(Dictionary<string, List<Row>> sections, string name) =>
         sections.TryGetValue(name, out var rows) ? rows : [];
 
-    private static (Dictionary<string, Field> Scalars, Dictionary<string, List<Row>> Sections) ReadDocument(string yaml)
+    private static (Dictionary<string, Field> Scalars, Dictionary<string, List<Row>> Sections) ReadDocument(
+        string yaml, bool fleetMode = false)
     {
         var scalars = new Dictionary<string, Field>(StringComparer.Ordinal);
         var sections = new Dictionary<string, List<Row>>(StringComparer.Ordinal);
@@ -323,11 +357,12 @@ public sealed record Gate2ScenarioConfiguration(
             if (line.Indent != 0)
                 throw new ScenarioConfigurationException("Expected a top-level configuration field.", line.Number);
             var (key, field) = ParseField(line.Text, line.Number);
-            if (!Sections.Contains(key, StringComparer.Ordinal))
+            bool legacySection = Sections.Contains(key, StringComparer.Ordinal) && (!fleetMode || key != "amhs");
+            if (!legacySection && (!fleetMode || !FleetSections.Contains(key, StringComparer.Ordinal)))
             {
                 if (key is not ("schemaVersion" or "seed" or "untilMicroseconds" or "maxEventsPerTime" or "maxDelta" or
                     "archetypesFile" or "toolsFile"))
-                    throw new ScenarioConfigurationException($"Unknown Gate 2 field '{key}'.", line.Number);
+                    throw new ScenarioConfigurationException($"Unknown {(fleetMode ? "Gate 3A" : "Gate 2")} field '{key}'.", line.Number);
                 Add(scalars, key, field);
                 continue;
             }

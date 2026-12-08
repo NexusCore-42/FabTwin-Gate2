@@ -73,9 +73,13 @@ public sealed partial class EquipmentModule : IE84EquipmentEndpoint
         Publish(draft, E84PortChanged, update.Endpoint.Equipment, updated);
         if (update.Action is E84PortAction.Complete or E84PortAction.Recover &&
             InspectCarrier(equipment, view, update.Endpoint.Port) is { } observation)
+        {
+            var messageId = $"e84/{update.ReservationId}/{update.Action}";
+            if (reservation.Stamp is not null)
+                messageId = FormattableString.Invariant($"{messageId}/{view.StateVersion + 1}");
             _reportPublisher?.StageReport(view, draft,
-                new EquipmentNotification($"e84/{update.ReservationId}/{update.Action}",
-                    Carrier: observation with { Handoff = CarrierHandoffStatus.Ready }));
+                new EquipmentNotification(messageId, Carrier: WithStagedVersion(observation, view) with { Handoff = CarrierHandoffStatus.Ready }));
+        }
         return null;
     }
 

@@ -215,7 +215,8 @@ public sealed class AmhsModule(IMaterialCarrierTransitions material, IE84Equipme
     private void Recover(AmhsState state, RecoverTransport recovery, IReadView view, ITransitionDraft draft)
     {
         if (state.Active is not { Phase: TransferPhase.RecoveryRequired } work || work.Request.TransferId != recovery.TransferId ||
-            recovery.Timeout.Microseconds == 0 || material.Read(view).FindCarrier(work.Request.Carrier)?.Location != recovery.ConfirmedLocation ||
+            (!recovery.CancelAtSource && recovery.Timeout.Microseconds == 0) ||
+            material.Read(view).FindCarrier(work.Request.Carrier)?.Location != recovery.ConfirmedLocation ||
             recovery.ConfirmedLocation != work.Request.Source && recovery.ConfirmedLocation != state.Oht &&
                 recovery.ConfirmedLocation != work.Request.Destination)
         {
@@ -223,10 +224,27 @@ public sealed class AmhsModule(IMaterialCarrierTransitions material, IE84Equipme
             return;
         }
 
+        if (recovery.CancelAtSource && recovery.ConfirmedLocation != work.Request.Source)
+        {
+            draft.Reject("Cancellation requires the carrier to remain at its original source.");
+            return;
+        }
+
         var source = FindEndpoint(state, work.Request.Source)!;
         var destination = FindEndpoint(state, work.Request.Destination)!;
         if (work.PortHeld && !Port(draft, view, work, source.Port ?? destination.Port!, E84PortAction.Recover, source.Port is not null))
             return;
+        if (recovery.CancelAtSource)
+        {
+            if (!Accept(draft, material.ReleaseCarrierReservation(view, draft, work.ReservationId, work.Request.Carrier,
+                recovery.ConfirmedLocation)))
+                return;
+
+            // Recovery already consumed or cancelled the timeout. Existing advance timers ignore terminal work.
+            Update(draft, work with { Phase = TransferPhase.Cancelled, PortHeld = false }, state.VehicleNode);
+            return;
+        }
+
         if (recovery.ConfirmedLocation == work.Request.Destination)
         {
             Finish(state, work, view, draft, cancelTimeout: false);

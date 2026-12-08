@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 using FabTwin.Contracts;
 using FabTwin.Contracts.Gate2;
 
@@ -10,7 +11,11 @@ public sealed record AmhsDefinition(string VehicleId, ImmutableArray<string> Rin
 public sealed record RequestTransport(string TransferId, CarrierId Carrier, CarrierLocation Source,
     CarrierLocation Destination, SimDuration Timeout, SimDuration PickupDelay, SimDuration DockDelay,
     SimDuration CompletionDelay);
-public sealed record RecoverTransport(string TransferId, CarrierLocation ConfirmedLocation, SimDuration Timeout);
+public sealed record RecoverTransport(
+    string TransferId,
+    CarrierLocation ConfirmedLocation,
+    SimDuration Timeout,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CancelAtSource = false);
 public sealed record AbortTransport(string TransferId, string Reason);
 
 public enum TransferPhase
@@ -22,7 +27,8 @@ public enum TransferPhase
     Docking,
     Docked,
     Completed,
-    RecoveryRequired
+    RecoveryRequired,
+    Cancelled
 }
 
 public sealed record TransportExecution(RequestTransport Request, string ReservationId, long Attempt, TransferPhase Phase,
@@ -30,7 +36,8 @@ public sealed record TransportExecution(RequestTransport Request, string Reserva
 
 public sealed record AmhsState(AmhsDefinition Definition, string VehicleNode, ImmutableArray<TransportExecution> Executions)
 {
-    public TransportExecution? Active => Executions.SingleOrDefault(item => item.Phase != TransferPhase.Completed);
+    public TransportExecution? Active => Executions.SingleOrDefault(item =>
+        item.Phase is not (TransferPhase.Completed or TransferPhase.Cancelled));
     public CarrierLocation Oht => new(CarrierLocationKind.Oht, Definition.VehicleId, 1);
 }
 

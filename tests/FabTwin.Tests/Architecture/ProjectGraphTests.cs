@@ -17,10 +17,11 @@ public sealed class ProjectGraphTests
             ["FabTwin.Contracts"] = [],
             ["FabTwin.Simulation"] = ["FabTwin.Contracts"],
             ["FabTwin.Persistence"] = ["FabTwin.Contracts"],
-            ["FabTwin.Cli"] = ["FabTwin.Contracts", "FabTwin.Persistence", "FabTwin.Simulation", "FabTwin.Equipment", "FabTwin.Material", "FabTwin.Amhs", "FabTwin.Eap"],
+            ["FabTwin.Cli"] = ["FabTwin.Contracts", "FabTwin.Persistence", "FabTwin.Simulation", "FabTwin.Equipment", "FabTwin.Material", "FabTwin.Amhs", "FabTwin.Eap", "FabTwin.Cim"],
             ["FabTwin.Material"] = ["FabTwin.Contracts"],
             ["FabTwin.Equipment"] = ["FabTwin.Contracts"],
             ["FabTwin.Amhs"] = ["FabTwin.Contracts"],
+            ["FabTwin.Cim"] = ["FabTwin.Contracts"],
             ["FabTwin.Eap"] = ["FabTwin.Contracts"],
         };
         Assert.Equal(allowed.Keys.Order(StringComparer.Ordinal), paths.Keys.Order(StringComparer.Ordinal));

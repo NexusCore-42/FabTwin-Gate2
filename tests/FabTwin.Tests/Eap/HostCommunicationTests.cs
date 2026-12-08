@@ -48,6 +48,26 @@ public sealed class HostCommunicationTests
     }
 
     [Xunit.Fact]
+    public void EquipmentStampsCarrierResponsesWithTheirSourceBatchVersion()
+    {
+        var test = new Fixture();
+        test.Send("verified", EquipmentServices.VerifyCarrier, new VerifyCarrierId(Port, Carrier), 1);
+        test.Send("wrong", EquipmentServices.VerifyCarrier, new VerifyCarrierId(Port, new("other")), 1);
+        test.Engine.RunUntil(new(15));
+
+        var verified = test.Transaction("verified").Response!.Observation!.Carrier!;
+        var wrong = test.Transaction("wrong").Response!.Observation!.Carrier!;
+        Assert.Equal(verified.ObservedAt, wrong.ObservedAt);
+        var verificationBatches = test.Records.Where(record =>
+            record.Facts.Any(fact => fact.Type == "DeviceCarrierVerificationChanged")).ToArray();
+        Assert.Equal(2, verificationBatches.Length);
+        Assert.Equal(verificationBatches[0].StateVersion, verified.SourceStateVersion);
+        Assert.Equal(verificationBatches[1].StateVersion, wrong.SourceStateVersion);
+        Assert.False(Assert.Single(test.Host.Carriers).CarrierVerified);
+        test.AssertReplay();
+    }
+
+    [Xunit.Fact]
     public void DroppedResponseCanBeRecoveredThroughASeparateQuery()
     {
         var test = new Fixture(dropResponseFor: "lost");

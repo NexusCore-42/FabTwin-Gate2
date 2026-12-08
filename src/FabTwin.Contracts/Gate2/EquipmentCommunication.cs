@@ -9,7 +9,8 @@ public sealed record EquipmentResponse(string RequestId, bool Accepted, string? 
 public enum CarrierHandoffStatus { Ready, InProgress, RecoveryRequired }
 public sealed record CarrierObservation(EquipmentId Equipment, LoadPortId Port, CarrierId? Carrier, SlotMap? SlotMap,
     bool CarrierVerified, bool SlotMapVerified, bool AccessGranted, bool AccessAutomatic, SimTime ObservedAt,
-    CarrierHandoffStatus Handoff = CarrierHandoffStatus.Ready);
+    CarrierHandoffStatus Handoff = CarrierHandoffStatus.Ready,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? SourceStateVersion = null);
 public sealed record WaferObservation(EquipmentId Equipment, WaferId Wafer, WaferLocation Location, long Version, SimTime ObservedAt);
 public sealed record EquipmentNotification(string MessageId, CarrierObservation? Carrier = null, WaferObservation? Wafer = null,
     ImmutableArray<WaferObservation>? LocationHistory = null, JobObservation? Job = null)

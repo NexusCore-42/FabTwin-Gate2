@@ -87,6 +87,106 @@ public sealed class CarrierHandoffTests
         Assert.Equal(Stock, test.Ledger.FindCarrier(Carrier)!.Location);
     }
 
+    [Theory]
+    [InlineData(false, "User abort.")]
+    [InlineData(true, "E84 simulated timeout.")]
+    public void ConfirmedCancellationBeforePickupReleasesOnlyTheMatchingOrder(bool timeout, string reason)
+    {
+        var test = new Fixture();
+        test.Request("in", Carrier, Stock, Port, 0, timeout ? 1 : 30);
+        if (!timeout)
+            test.Submit("abort", AmhsCommands.Abort, new AbortTransport("in", reason), 1);
+        test.Engine.RunUntil(new(1));
+        Assert.Equal(TransferPhase.RecoveryRequired, test.State.Active!.Phase);
+        Assert.Single(test.Ledger.CarrierReservations);
+        Assert.Equal(PortRecovery.Required, test.Equipment.LoadPorts[0].Recovery);
+
+        test.CancelAtSource("cancel", "in", Stock, 1);
+        test.Engine.RunUntil(new(1));
+
+        var cancelled = Assert.Single(test.State.Executions);
+        Assert.Equal(TransferPhase.Cancelled, cancelled.Phase);
+        Assert.Equal(reason, cancelled.Failure);
+        Assert.Equal(TransferPhase.PickingUp, cancelled.FailedPhase);
+        Assert.False(cancelled.PortHeld);
+        Assert.Null(test.State.Active);
+        Assert.Equal(Stock, test.Ledger.FindCarrier(Carrier)!.Location);
+        Assert.Empty(test.Ledger.CarrierReservations);
+        Assert.Equal(PortRecovery.Clear, test.Equipment.LoadPorts[0].Recovery);
+        var commit = test.Commit("cancel");
+        Assert.Contains(commit.Facts, fact => fact.Type == MaterialModule.CarrierReleasedFact);
+        Assert.Contains(commit.Facts, fact => fact.Type == "E84PortChanged");
+        Assert.DoesNotContain(test.Records.SelectMany(record => record.Facts), fact => fact.Type == MaterialModule.CarrierMovedFact);
+
+        var other = new CarrierId("other");
+        test.Request("second", other, OtherStock, Port, 4, 30);
+        test.Engine.RunUntil(new(100));
+        Assert.Equal(TransferPhase.Cancelled, test.State.Executions.Single(work => work.Request.TransferId == "in").Phase);
+        Assert.Equal(Stock, test.Ledger.FindCarrier(Carrier)!.Location);
+        Assert.Equal(Port, test.Ledger.FindCarrier(other)!.Location);
+        Assert.Equal(CanonicalJson.Hash(test.Engine.GetCheckpoint()), CanonicalJson.Hash(test.Replay()));
+    }
+
+    [Fact]
+    public void CancelAtAnOccupiedSourcePortKeepsTheCarrierAndClearsTheHeldPortToken()
+    {
+        var test = new Fixture();
+        test.Request("in", Carrier, Stock, Port, 0, 30);
+        test.Request("out", Carrier, Port, Stock, 31, 50);
+        test.Submit("abort-out", AmhsCommands.Abort, new AbortTransport("out", "Stopped before unload."), 32);
+        test.Engine.RunUntil(new(32));
+        var held = test.State.Active!;
+        Assert.Equal(TransferPhase.RecoveryRequired, held.Phase);
+        Assert.True(held.PortHeld);
+        Assert.Equal(held.ReservationId, test.Equipment.LoadPorts[0].ReservationId);
+
+        test.CancelAtSource("cancel-out", "out", Port, 32);
+        test.Engine.RunUntil(new(100));
+
+        Assert.Equal(TransferPhase.Cancelled, test.State.Executions.Single(work => work.Request.TransferId == "out").Phase);
+        Assert.Null(test.State.Active);
+        Assert.Null(test.Equipment.LoadPorts[0].ReservationId);
+        Assert.Equal(PortRecovery.Clear, test.Equipment.LoadPorts[0].Recovery);
+        Assert.Empty(test.Ledger.CarrierReservations);
+        Assert.Equal(Port, test.Ledger.FindCarrier(Carrier)!.Location);
+        Assert.Equal(2, test.Records.SelectMany(record => record.Facts)
+            .Count(fact => fact.Type == MaterialModule.CarrierMovedFact));
+        Assert.Equal(CanonicalJson.Hash(test.Engine.GetCheckpoint()), CanonicalJson.Hash(test.Replay()));
+    }
+
+    [Theory]
+    [InlineData(6, CarrierLocationKind.Oht)]
+    [InlineData(16, CarrierLocationKind.LoadPort)]
+    public void CancelAtSourceCannotReleaseLoadedOrDeliveredCarrierAndDefaultRecoveryStillWorks(
+        int deadline, CarrierLocationKind actualKind)
+    {
+        var test = new Fixture();
+        test.Request("in", Carrier, Stock, Port, 0, deadline);
+        test.Engine.RunUntil(new(24));
+        var actual = test.Ledger.FindCarrier(Carrier)!.Location;
+        Assert.Equal(actualKind, actual.Kind);
+        var reserved = Assert.Single(test.Ledger.CarrierReservations);
+
+        test.CancelAtSource("wrong-confirmation", "in", Stock, 25);
+        test.CancelAtSource("not-at-source", "in", actual, 26);
+        test.Engine.RunUntil(new(26));
+        Assert.Equal(CommitOutcome.Rejected, test.Commit("wrong-confirmation").Outcome);
+        Assert.Equal(CommitOutcome.Rejected, test.Commit("not-at-source").Outcome);
+        Assert.Empty(test.Commit("not-at-source").Facts);
+        Assert.Equal(TransferPhase.RecoveryRequired, test.State.Active!.Phase);
+        Assert.Equal(actual, test.Ledger.FindCarrier(Carrier)!.Location);
+        Assert.Equal(reserved, Assert.Single(test.Ledger.CarrierReservations));
+        Assert.Equal(reserved.ReservationId, test.Equipment.LoadPorts[0].ReservationId);
+        Assert.Equal(PortRecovery.Required, test.Equipment.LoadPorts[0].Recovery);
+
+        test.Submit("retry", AmhsCommands.Recover, new RecoverTransport("in", actual, new(40)), 27);
+        test.Engine.RunUntil(new(100));
+        Assert.Equal(TransferPhase.Completed, Assert.Single(test.State.Executions).Phase);
+        Assert.Equal(Port, test.Ledger.FindCarrier(Carrier)!.Location);
+        Assert.Empty(test.Ledger.CarrierReservations);
+        Assert.Equal(CanonicalJson.Hash(test.Engine.GetCheckpoint()), CanonicalJson.Hash(test.Replay()));
+    }
+
     private sealed class Fixture
     {
         private readonly Journal _journal = new();
@@ -123,6 +223,12 @@ public sealed class CarrierHandoffTests
 
         public void Request(string id, CarrierId carrier, CarrierLocation from, CarrierLocation to, long at, long timeout) =>
             Submit(id, AmhsCommands.Request, new RequestTransport(id, carrier, from, to, new(timeout), new(2), new(2), new(5)), at);
+
+        public void CancelAtSource(string id, string transferId, CarrierLocation confirmedLocation, long at) =>
+            Submit(id, AmhsCommands.Recover, new RecoverTransport(transferId, confirmedLocation, default, CancelAtSource: true), at);
+
+        public CommitRecord Commit(string commandId) =>
+            Records.Single(record => record.Trigger?.Command.CommandId == commandId);
 
         public void Submit<T>(string id, string type, T payload, long at, EventPhase phase = EventPhase.Domain) =>
             Engine.Submit(new(id, type, 1, "test", "test", new(at), phase,

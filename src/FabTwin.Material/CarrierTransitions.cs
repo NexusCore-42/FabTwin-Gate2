@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using FabTwin.Contracts;
 using FabTwin.Contracts.Gate2;
+using FabTwin.Contracts.Logistics;
 
 namespace FabTwin.Material;
 
@@ -10,6 +11,14 @@ public sealed partial class MaterialModule
     public const string CarrierReservedFact = "material.carrier-reserved";
     public const string CarrierMovedFact = "material.carrier-custody-transferred";
     public const string CarrierReleasedFact = "material.carrier-reservation-released";
+    public const string CarrierRetargetedFact = "material.carrier-reservation-retargeted";
+
+    public string? CheckCarrierReservation(IReadView view, CarrierReservation reservation) =>
+        view.Get(StateKey) is { } current ? ValidateReservation(ReadMaterial(current), reservation) :
+            "Material must be initialized before transporting carriers.";
+
+    public string? RetargetCarrier(IReadView view, ITransitionDraft draft, RetargetCarrierReservation retarget) =>
+        PublishCarrier(view, draft, CarrierRetargetedFact, retarget);
 
     public string? ReserveCarrier(IReadView view, ITransitionDraft draft, CarrierReservation reservation) =>
         PublishCarrier(view, draft, CarrierReservedFact, reservation);
@@ -38,17 +47,24 @@ public sealed partial class MaterialModule
         CarrierReservedFact => ValidateReservation(state, CanonicalJson.Deserialize<CarrierReservation>(payload)),
         CarrierMovedFact => ValidateMovement(state, CanonicalJson.Deserialize<CarrierMovement>(payload)),
         CarrierReleasedFact => ValidateRelease(state, CanonicalJson.Deserialize<CarrierRelease>(payload)),
+        CarrierRetargetedFact => ValidateRetarget(state, CanonicalJson.Deserialize<RetargetCarrierReservation>(payload)),
         _ => "Unknown carrier fact."
     };
 
     private static string? ValidateReservation(MaterialState state, CarrierReservation reservation)
     {
         if (!ValidId(reservation.ReservationId) || state.UsedCarrierReservations.Contains(reservation.ReservationId) ||
+            reservation.Stamp is { } stamp && (!ValidId(stamp.OrderId) || !ValidId(stamp.ExecutionId) || stamp.Version != 1) ||
             state.FindCarrier(reservation.Carrier) is not { } carrier || carrier.Location != reservation.Source ||
             reservation.Vehicle?.Kind != CarrierLocationKind.Oht || reservation.Destination is null ||
             reservation.Vehicle == reservation.Destination || reservation.Source == reservation.Destination)
             return "Invalid carrier reservation, reused token, or carrier no longer at the planned source.";
 
+        return CheckCapacity(state, reservation);
+    }
+
+    private static string? CheckCapacity(MaterialState state, CarrierReservation reservation)
+    {
         if (!state.CarrierPositions.Contains(reservation.Vehicle) || !state.CarrierPositions.Contains(reservation.Destination) ||
             state.Carriers.Any(other => other.Id != reservation.Carrier &&
                 (other.Location == reservation.Vehicle || other.Location == reservation.Destination)) ||
@@ -58,6 +74,25 @@ public sealed partial class MaterialModule
             return "The vehicle or destination is occupied, reserved, or invalid.";
 
         return null;
+    }
+
+    private static string? ValidateRetarget(MaterialState state, RetargetCarrierReservation move)
+    {
+        var old = state.CarrierReservations.SingleOrDefault(item => item.ReservationId == move.CurrentReservationId);
+        var replacement = move.Replacement;
+        if (old?.Stamp is not { } previous || replacement?.Stamp is not { } stamp ||
+            previous.Version != move.ExpectedReservationVersion || previous.Version == long.MaxValue ||
+            stamp.Version != previous.Version + 1 || stamp.AcquiredAt < previous.AcquiredAt ||
+            stamp.OrderId != previous.OrderId || stamp.ExecutionId != previous.ExecutionId ||
+            !ValidId(replacement.ReservationId) || state.UsedCarrierReservations.Contains(replacement.ReservationId) ||
+            replacement.Carrier != old.Carrier || replacement.Source != old.Source || replacement.Vehicle != old.Vehicle ||
+            replacement.Destination is null || replacement.Destination == old.Destination ||
+            replacement.Destination == old.Source || replacement.Destination == old.Vehicle ||
+            state.FindCarrier(old.Carrier) is not { } carrier || carrier.Version != move.ExpectedCarrierVersion ||
+            carrier.Location != move.ConfirmedLocation || carrier.Location != old.Source && carrier.Location != old.Vehicle)
+            return "Retarget requires the current reservation, matching carrier location and version, and a new destination.";
+
+        return CheckCapacity(state with { CarrierReservations = state.CarrierReservations.Remove(old) }, replacement);
     }
 
     private static string? ValidateMovement(MaterialState state, CarrierMovement move)
@@ -113,6 +148,14 @@ public sealed partial class MaterialModule
                 return state with
                 {
                     CarrierReservations = [.. state.CarrierReservations.Where(item => item.ReservationId != release.ReservationId)]
+                };
+            case CarrierRetargetedFact:
+                var redirect = CanonicalJson.Deserialize<RetargetCarrierReservation>(fact.Payload);
+                var previous = state.CarrierReservations.Single(item => item.ReservationId == redirect.CurrentReservationId);
+                return state with
+                {
+                    CarrierReservations = state.CarrierReservations.Replace(previous, redirect.Replacement),
+                    UsedCarrierReservations = state.UsedCarrierReservations.Add(redirect.Replacement.ReservationId)
                 };
             default:
                 throw new InvalidDataException($"Unknown carrier fact '{fact.Type}'.");

@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
+using FabTwin.Contracts.Logistics;
 
 namespace FabTwin.Contracts.Gate2;
 
@@ -27,7 +29,8 @@ public enum CarrierLocationKind
     Oht,
     LoadPort,
     BufferSlot,
-    External
+    External,
+    TransferInterface
 }
 
 public sealed record WaferLocation(WaferLocationKind Kind, string Owner, string Position, int Slot);
@@ -40,7 +43,8 @@ public sealed record WaferMove(WaferId Wafer, WaferLocation From, WaferLocation 
 public sealed record MoveWafers(ImmutableArray<WaferMove> Moves);
 public sealed record WaferReservation(string Id, WaferId Wafer, WaferLocation Destination);
 public sealed record CarrierReservation(string ReservationId, CarrierId Carrier, CarrierLocation Source,
-    CarrierLocation Vehicle, CarrierLocation Destination);
+    CarrierLocation Vehicle, CarrierLocation Destination,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CustodyReservationStamp? Stamp = null);
 
 public sealed record MaterialSeed(
     ImmutableArray<CarrierRecord> Carriers,

@@ -62,7 +62,8 @@ public sealed partial class EquipmentModule : IEquipmentCommunicationEndpoint
         var verification = CurrentVerification(view, equipment.Definition.Id, expected.Port, _material.Read(view), status.Carrier);
         verification = verification with { CarrierVerified = confirmed, SlotMapVerified = false, AccessGranted = false };
         SaveVerification(draft, verification);
-        return CarrierResult(request, status with { CarrierVerified = confirmed, SlotMapVerified = false, AccessGranted = false },
+        return CarrierResult(request, WithStagedVersion(status, view) with
+            { CarrierVerified = confirmed, SlotMapVerified = false, AccessGranted = false },
             confirmed, confirmed ? null : "Carrier ID mismatch.");
     }
 
@@ -76,7 +77,7 @@ public sealed partial class EquipmentModule : IEquipmentCommunicationEndpoint
             status.SlotMap.Occupied.Select(item => item.Slot).SequenceEqual(expected.ExpectedOccupied.Order());
         var verification = CurrentVerification(view, equipment.Definition.Id, expected.Port, _material.Read(view), status.Carrier);
         SaveVerification(draft, verification with { SlotMapVerified = match, AccessGranted = false });
-        return CarrierResult(request, status with { SlotMapVerified = match, AccessGranted = false },
+        return CarrierResult(request, WithStagedVersion(status, view) with { SlotMapVerified = match, AccessGranted = false },
             match, match ? null : "Slot map mismatch.");
 
         EquipmentNotification? statusOrNull() => InspectCarrier(equipment, view, expected.Port) is { } prior
@@ -92,7 +93,7 @@ public sealed partial class EquipmentModule : IEquipmentCommunicationEndpoint
             return new(request.RequestId, false, "Carrier access requires a ready port and successful verification.");
         var verification = CurrentVerification(view, equipment.Definition.Id, requested.Port, _material.Read(view), status.Carrier);
         SaveVerification(draft, verification with { AccessGranted = requested.Granted });
-        return CarrierResult(request, status with { AccessGranted = requested.Granted }, true);
+        return CarrierResult(request, WithStagedVersion(status, view) with { AccessGranted = requested.Granted }, true);
     }
 
     private EquipmentResponse ChangePortMode(EquipmentRequest request, EquipmentState equipment, IReadView view,
@@ -105,7 +106,7 @@ public sealed partial class EquipmentModule : IEquipmentCommunicationEndpoint
         {
             AccessMode = mode.Automatic ? PortAccessMode.Automatic : PortAccessMode.Manual
         });
-        return CarrierResult(request, observation with { AccessAutomatic = mode.Automatic }, true);
+        return CarrierResult(request, WithStagedVersion(observation, view) with { AccessAutomatic = mode.Automatic }, true);
     }
 
     private EquipmentResponse LocateWafer(EquipmentRequest request, EquipmentState equipment, IReadView view, WaferLocationQuery query)
@@ -138,8 +139,13 @@ public sealed partial class EquipmentModule : IEquipmentCommunicationEndpoint
             port.Occupant is { } carrier ? material.ReadSlotMap(carrier) : null, verification.CarrierVerified,
             verification.SlotMapVerified, verification.AccessGranted, port.Port.AccessMode == PortAccessMode.Automatic, view.Now,
             port.Port.Recovery == PortRecovery.Required ? CarrierHandoffStatus.RecoveryRequired :
-                port.Port.Readiness == PortTransferReadiness.Busy ? CarrierHandoffStatus.InProgress : CarrierHandoffStatus.Ready);
+                port.Port.Readiness == PortTransferReadiness.Busy ? CarrierHandoffStatus.InProgress : CarrierHandoffStatus.Ready,
+            view.StateVersion);
     }
+
+    // The engine increments the state version once for an applied fact batch.
+    private static CarrierObservation WithStagedVersion(CarrierObservation observation, IReadView view) =>
+        observation with { SourceStateVersion = checked(view.StateVersion + 1) };
 
     private static bool PortIsReady(EquipmentState equipment, LoadPortId id) =>
         equipment.CanAcceptWork && equipment.LoadPorts.Any(item => item.Definition.Id == id &&
