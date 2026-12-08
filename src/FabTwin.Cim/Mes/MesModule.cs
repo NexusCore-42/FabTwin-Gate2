@@ -5,7 +5,7 @@ using FabTwin.Contracts.Gate2;
 
 namespace FabTwin.Cim.Mes;
 
-public sealed partial class MesModule(IMaterialTransitions material) : ICommandHandler, IStateReducer
+public sealed partial class MesModule(IMaterialTransitions material) : ICommandHandler, IStateReducer, IDispatchPlanner
 {
     public const string StateKey = "cim/mes";
     public const string ConfiguredFact = "MesConfigured";
@@ -17,7 +17,7 @@ public sealed partial class MesModule(IMaterialTransitions material) : ICommandH
 
     public IReadOnlyDictionary<string, ICommandHandler> Handlers =>
         new[] { MesCommands.Configure, MesCommands.Admit, MesCommands.Release, MesCommands.Hold,
-            MesCommands.ReleaseHold, MesCommands.Cancel }.ToImmutableDictionary(type => type, _ => (ICommandHandler)this, StringComparer.Ordinal);
+            MesCommands.ReleaseHold, MesCommands.Cancel, MesCommands.OpenVisit }.ToImmutableDictionary(type => type, _ => (ICommandHandler)this, StringComparer.Ordinal);
 
     public static MesState? Read(IReadView view) => view.Get(StateKey) is { } value
         ? CanonicalJson.Deserialize<MesState>(value) : null;
@@ -59,6 +59,14 @@ public sealed partial class MesModule(IMaterialTransitions material) : ICommandH
         if (command.Type == MesCommands.Admit)
         {
             Admit(state, CanonicalJson.Deserialize<LotDefinition>(command.Payload), view, draft);
+            return;
+        }
+        if (command.Type == MesCommands.OpenVisit)
+        {
+            if (command.CausationId is null)
+                draft.Reject("Only the planner may open a route visit.");
+            else
+                OpenVisit(state, CanonicalJson.Deserialize<OpenVisitRequest>(command.Payload), view, draft);
             return;
         }
 
@@ -112,6 +120,9 @@ public sealed partial class MesModule(IMaterialTransitions material) : ICommandH
             throw new InvalidDataException("MES must be configured before applying lot facts.");
 
         var mes = CanonicalJson.Deserialize<MesState>(value);
+        if (fact.Type is VisitCreatedFact or VisitChangedFact or VisitCompletedFact)
+            return state.Set(StateKey, Encode(ApplyVisit(fact, mes)));
+
         var next = CanonicalJson.Deserialize<ProductionLot>(fact.Payload);
         var before = mes.Lots.SingleOrDefault(item => item.Definition.Id == fact.Subject);
         bool valid = fact.Type switch
@@ -124,6 +135,10 @@ public sealed partial class MesModule(IMaterialTransitions material) : ICommandH
             HoldReleasedFact => before?.Status == LotState.Held && next.Status == before.BeforeHold && next.BeforeHold is null,
             CancelledFact => before?.Status is LotState.Created or LotState.Released or LotState.WaitingDispatch or LotState.Held &&
                 next.Status == LotState.Cancelled && next.FinishedAt == fact.OccurredAt,
+            LotCompletedFact => before?.Status is LotState.InProduction or LotState.Held &&
+                next.Status == LotState.Completed && next.FinishedAt == fact.OccurredAt &&
+                before!.CurrentVisitId is { } lastId && mes.Visits.SingleOrDefault(visit => visit.Id == lastId) is
+                    { Status: VisitState.Completed } last && last.Index == RouteFor(mes, next.Definition)!.Operations.Length - 1,
             _ => false
         };
         if (!valid || next.Definition.Id != fact.Subject || before is not null &&
@@ -132,6 +147,12 @@ public sealed partial class MesModule(IMaterialTransitions material) : ICommandH
             throw new InvalidDataException("MES fact violates the lot lifecycle or immutable production identity.");
 
         var lots = before is null ? mes.Lots.Add(next) : mes.Lots.Replace(before, next);
+        if (next.Status == LotState.Cancelled && next.CurrentVisitId is { } visitId &&
+            mes.Visits.SingleOrDefault(item => item.Id == visitId) is { Status: VisitState.Ready } ready)
+        {
+            mes = mes with { Visits = mes.Visits.Replace(ready, ready with
+                { Status = VisitState.Cancelled, Version = checked(ready.Version + 1), FinishedAt = fact.OccurredAt }) };
+        }
         return state.Set(StateKey, Encode(mes with { Lots = lots }));
     }
 
