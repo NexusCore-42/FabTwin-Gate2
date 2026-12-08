@@ -1,13 +1,51 @@
+using System.Text.Json;
 using FabTwin.Amhs;
+using FabTwin.Cim.Mes;
 using FabTwin.Cim.Rtd;
 using FabTwin.Contracts;
 using FabTwin.Contracts.Gate2;
+using FabTwin.Eap;
 using FabTwin.Equipment;
 
 namespace FabTwin.Cli;
 
-internal sealed class Gate3bDispatchResources : IDispatchResources
+internal sealed class Gate3bDispatchResources(EquipmentModule equipmentModule) : IProductionHost
 {
+    public bool LinkConfigured(IReadView view) => view.Get(EapModule.StateKey) is not null;
+
+    public void Send(IReadView view, ITransitionDraft draft, EquipmentRequest request, string correlation) =>
+        draft.ScheduleAfter(new CommandEnvelope($"mes/{request.RequestId}", EapModule.Send, 1, EapModule.StateKey,
+            "mes", view.Now, EventPhase.Domain, CanonicalJson.Deserialize<JsonElement>(CanonicalJson.Serialize(request)),
+            CorrelationId: correlation), default);
+
+    public ProductionReceipt? ReadReceipt(IReadView view, string requestId)
+    {
+        var transaction = EapModule.Read(view)?.Transactions.SingleOrDefault(item => item.Request.RequestId == requestId);
+        return transaction is null ? null : new(transaction.Request, transaction.State switch
+        {
+            HostRequestState.Pending => ProductionReceiptState.Pending,
+            HostRequestState.Accepted => ProductionReceiptState.Accepted,
+            HostRequestState.Rejected => ProductionReceiptState.Rejected,
+            HostRequestState.TimedOut => ProductionReceiptState.TimedOut,
+            _ => throw new InvalidOperationException("Unknown EAP transaction state.")
+        }, transaction.Response);
+    }
+
+    public ProductionJobEvidence? ReadJob(IReadView view, EquipmentId equipment, string controlJob, string processJob)
+    {
+        if (view.Get(EquipmentJobs.Key(equipment)) is not { } encoded)
+            return null;
+        var ledger = CanonicalJson.Deserialize<EquipmentJobs>(encoded);
+        var control = ledger.ControlJobs.SingleOrDefault(job => job.Id == controlJob && job.ProcessJobs.Contains(processJob));
+        var process = ledger.ProcessJobs.SingleOrDefault(job => job.Id == processJob && job.ControlId == controlJob);
+        return control is null || process is null ? null : new(equipment, control.Id, control.Carrier, control.Status,
+            ledger.Revision, new(process.Id, process.Status, process.Carrier, process.RecipeId,
+                [.. process.Material.Select(item => item.Wafer)], process.Processed), process.ProcessingRuns ?? [], control.Reason);
+    }
+
+    public bool CanUnload(IReadView view, EquipmentId equipment, LoadPortId port, CarrierId carrier) =>
+        equipmentModule.CanUnload(view, equipment, port, carrier);
+
     public string? Rejection(IReadView view, ProductionTool tool, string recipe, CarrierLocation source)
     {
         if (EquipmentModule.Read(view, tool.Equipment) is not { } equipment)

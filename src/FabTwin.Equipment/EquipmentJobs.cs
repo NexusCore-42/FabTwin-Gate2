@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using FabTwin.Contracts;
 using FabTwin.Contracts.Gate2;
 
@@ -7,7 +8,11 @@ namespace FabTwin.Equipment;
 
 public sealed record JobMaterial(WaferId Wafer, WaferLocation Origin);
 public sealed record ProcessJob(string Id, CarrierId Carrier, string RecipeId, ImmutableArray<JobMaterial> Material,
-    ProcessJobStatus Status, ImmutableArray<WaferId> Processed, string CreatedBy, string? ControlId = null);
+    ProcessJobStatus Status, ImmutableArray<WaferId> Processed, string CreatedBy, string? ControlId = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableArray<string>? ProcessingRuns { get; init; }
+}
 public sealed record ControlJob(string Id, CarrierId Carrier, ImmutableArray<string> ProcessJobs, ControlJobStatus Status,
     string CreatedBy, string? StartedBy = null, string? Reason = null);
 public enum JobPhase { ChooseResources, Load, Process, Return, NextWafer }
@@ -253,6 +258,8 @@ public sealed partial class EquipmentModule
             var control = ledger.ControlJobs.Single(item => item.Id == active.ControlId);
             var process = ledger.ProcessJobs.Single(item => item.Id == control.ProcessJobs[active.ProcessIndex]);
             var updated = process with { Processed = process.Processed.AddRange(processed) };
+            if (_productionMode)
+                updated = updated with { ProcessingRuns = (process.ProcessingRuns ?? []).Add(operation) };
             ChangeJobs(view, draft, equipment, ledger with { ProcessJobs = ledger.ProcessJobs.Replace(process, updated) },
                 JobChangedFact, control);
         }

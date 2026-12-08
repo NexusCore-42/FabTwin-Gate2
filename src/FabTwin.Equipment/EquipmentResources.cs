@@ -46,7 +46,7 @@ public sealed partial class EquipmentModule
         }
 
         var jobs = ReadJobs(view, request.Equipment);
-        var interruptedJob = add && jobs.Active is { } active &&
+        var interruptedJob = !_productionMode && add && jobs.Active is { } active &&
             (request.Chamber is null || request.Chamber == active.Chamber) ? active : null;
         foreach (var target in equipment.Chambers)
         {

@@ -85,7 +85,8 @@ internal static partial class Gate2ScenarioRunner
         ImmutableArray<string>? recipes = null, bool fleetMode = false, bool productionMode = false)
     {
         var material = new MaterialModule();
-        var equipment = new EquipmentModule(material, new EapReportLink(), recipes is { } catalog ? new CatalogValidator(catalog) : null);
+        var equipment = new EquipmentModule(material, new EapReportLink(),
+            recipes is { } catalog ? new CatalogValidator(catalog) : null, productionMode);
         var eap = new EapModule(equipment);
         var handlers = ImmutableDictionary.CreateBuilder<string, ICommandHandler>(StringComparer.Ordinal);
         handlers.AddRange(material.Handlers);
@@ -99,7 +100,7 @@ internal static partial class Gate2ScenarioRunner
             handlers.AddRange(mcs.Handlers);
             if (productionMode)
             {
-                var mes = new MesModule(material, new Gate3bDispatchResources());
+                var mes = new MesModule(material, new Gate3bDispatchResources(equipment));
                 handlers.AddRange(mes.Handlers);
                 return (handlers.ToImmutable(), new ScenarioReducer(material, new EquipmentReducer(), fleet, eap, "fleet", mcs, mes),
                     [mcs, mes, fleet]);

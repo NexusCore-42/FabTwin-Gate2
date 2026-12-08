@@ -7,7 +7,7 @@ namespace FabTwin.Cim.Mes;
 
 public sealed partial class MesModule
 {
-    private enum VisitAction { BeginInbound, ConfirmInbound, Hold }
+    private enum VisitAction { BeginInbound, ConfirmInbound, Hold, StepHost, BeginOutbound, Settle }
     private sealed record VisitTicket(string VisitId, long Version, VisitAction Action, string? Reason = null);
 
     private CommandEnvelope? ProposeVisitProgress(MesState state, IReadView view)
@@ -16,11 +16,12 @@ public sealed partial class MesModule
             return null;
         var ledger = material.Read(view);
         var orders = McsModule.Read(view);
-        foreach (var visit in state.Visits.Where(item => item.Status is VisitState.Claimed or VisitState.AwaitingInbound)
+        foreach (var visit in state.Visits.Where(item => item.Status is not
+                 (VisitState.Ready or VisitState.Completed or VisitState.Held or VisitState.Failed or VisitState.Cancelled))
             .OrderBy(item => item.StartedAt).ThenBy(item => item.Id, StringComparer.Ordinal))
         {
             var lot = state.Lots.Single(item => item.Definition.Id == visit.LotId);
-            if (NextTransport(visit, lot, ledger, orders) is not { } step)
+            if ((NextTransport(visit, lot, ledger, orders) ?? NextEquipment(visit, lot, state, ledger, orders, view)) is not { } step)
                 continue;
             return new(FormattableString.Invariant($"mes-step/{visit.Id}/{visit.Version}"), MesCommands.Advance, 1,
                 StateKey, "mes", view.Now, EventPhase.Domain, Encode(step), CorrelationId: visit.Id);
@@ -61,7 +62,7 @@ public sealed partial class MesModule
             return;
         var orders = McsModule.Read(view);
         var ledger = material.Read(view);
-        if (NextTransport(visit, lot, ledger, orders) != proposed)
+        if ((NextTransport(visit, lot, ledger, orders) ?? NextEquipment(visit, lot, state, ledger, orders, view)) != proposed)
             return;
         switch (proposed.Action)
         {
@@ -79,6 +80,9 @@ public sealed partial class MesModule
             case VisitAction.Hold:
                 HoldProduction(draft, lot, visit, proposed.Reason!);
                 break;
+            default:
+                AdvanceEquipment(state, lot, visit, proposed.Action, timing, ledger, orders, view, draft);
+                break;
         }
     }
 
@@ -88,8 +92,12 @@ public sealed partial class MesModule
         CarrierLocation destination) =>
         order.Status == TransportOrderStatus.Completed && order.CorrelationId == visit.Id &&
         order.Demand.Carrier == lot.Definition.Carrier && order.Destination == destination &&
-        order.LastProgress is { CustodyConfirmed: true, ExecutionId: not null, ReservationId: not null } progress &&
-        progress.OrderId == order.OrderId && progress.Destination == destination && progress.ExecutionVersion > 0 &&
+        order.LastProgress is { Phase: TransportPhase.Completed, CustodyConfirmed: true, ExecutionId: not null,
+            ReservationId: not null } progress &&
+        progress.OrderId == order.OrderId && progress.ExecutionId == order.ExecutionId &&
+        progress.Destination == destination && progress.ExecutionVersion > 0 &&
+        visit.TransportHistory.Any(leg => leg.OrderId == order.OrderId && leg.Source == order.Demand.Source &&
+            leg.Destination == destination && leg.Attempt == visit.Attempt) &&
         material.FindCarrier(lot.Definition.Carrier)?.Location == destination &&
         material.CarrierReservations.All(item => item.Carrier != lot.Definition.Carrier);
 

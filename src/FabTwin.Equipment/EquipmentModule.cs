@@ -10,13 +10,21 @@ public sealed partial class EquipmentModule : ICommandHandler
     private readonly IMaterialTransitions _material;
     private readonly IEquipmentReportPublisher? _reportPublisher;
     private readonly IJobRecipeValidator? _recipeValidator;
+    private readonly bool _productionMode;
 
     public EquipmentModule(IMaterialTransitions material, IEquipmentReportPublisher? reportPublisher = null,
         IJobRecipeValidator? recipeValidator = null)
+        : this(material, reportPublisher, recipeValidator, productionMode: false)
+    {
+    }
+
+    public EquipmentModule(IMaterialTransitions material, IEquipmentReportPublisher? reportPublisher,
+        IJobRecipeValidator? recipeValidator, bool productionMode)
     {
         _material = material ?? throw new ArgumentNullException(nameof(material));
         _reportPublisher = reportPublisher;
         _recipeValidator = recipeValidator;
+        _productionMode = productionMode;
         string[] types = [
             EquipmentCommands.Configure, EquipmentCommands.Setup, EquipmentCommands.Start, EquipmentCommands.Finish,
             EquipmentCommands.Fault, EquipmentCommands.Recover, EquipmentCommands.BeginTransfer,
