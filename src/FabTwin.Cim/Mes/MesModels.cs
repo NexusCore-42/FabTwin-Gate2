@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using FabTwin.Cim.Rtd;
 using FabTwin.Contracts;
 using FabTwin.Contracts.Gate2;
 
@@ -19,9 +20,12 @@ public sealed record ProductionLot(LotDefinition Definition, CarrierLocation Hom
 public sealed record MesState(ImmutableArray<RouteDefinition> Routes, ImmutableArray<ProductionLot> Lots)
 {
     public ImmutableArray<OperationVisit> Visits { get; init; } = [];
+    public ImmutableArray<ProductionTool> Tools { get; init; } = [];
+    public ImmutableArray<DispatchDecision> Decisions { get; init; } = [];
+    public ImmutableArray<DispatchCandidate> Waits { get; init; } = [];
 }
 
-public sealed record ConfigureMes(ImmutableArray<RouteDefinition> Routes);
+public sealed record ConfigureMes(ImmutableArray<RouteDefinition> Routes, ImmutableArray<ProductionTool>? Tools = null);
 public sealed record LotAction(string LotId, long? ExpectedVersion = null, string? Reason = null);
 
 public static class MesCommands
@@ -33,4 +37,5 @@ public static class MesCommands
     public const string ReleaseHold = "mes.release-hold";
     public const string Cancel = "mes.cancel";
     internal const string OpenVisit = "mes.open-visit";
+    internal const string Dispatch = "mes.dispatch";
 }

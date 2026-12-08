@@ -45,7 +45,7 @@ public sealed partial class MesModule
             return new CommandEnvelope(id, MesCommands.OpenVisit, 1, StateKey, "mes", view.Now, EventPhase.Domain,
                 Encode(request), CorrelationId: lot.Definition.Id);
         }
-        return null;
+        return ProposeDispatch(state, view);
     }
 
     private static int? NextVisitIndex(MesState state, ProductionLot lot)
