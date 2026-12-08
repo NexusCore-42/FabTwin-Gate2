@@ -38,10 +38,14 @@ public static class FleetReadiness
             cycles.Add(new([], closed, members));
         }
 
-        bool releaseScheduled = future.Any(command => FleetModule.CanReleaseResource(state, command));
-        bool recoveryPossible = state.Executions.Any(work => work.Phase == FleetPhase.RecoveryRequired);
-        bool closedCycle = cycles.Any(cycle => cycle.Closed) && !releaseScheduled && !recoveryPossible &&
-            !FleetModule.HasAdmissibleTraffic(state);
+        var releases = future.Select(command => FleetModule.FindPendingRelease(state, material, command))
+            .OfType<FleetModule.PendingRelease>().ToArray();
+        bool releaseScheduled = releases.Length > 0 && (traffic.IsEmpty && storage.IsEmpty ||
+            traffic.Any(wait => wait.Blockers.Any(blocker => releases.Any(release => release.Frees(blocker)))) ||
+            storage.Any(wait => releases.Any(release => release.Slot == wait.Slot)));
+        bool closedCycle = cycles.Any(cycle => cycle.Closed && !releases.Any(release =>
+            cycle.Vehicles.Any(vehicle => blockers[vehicle].Blockers.Any(release.Frees)) ||
+            cycle.Vehicles.IsEmpty && cycle.Orders.Any(order => release.Slot == slotWaits[order].Slot)));
         bool externalInput = !closedCycle && !releaseScheduled && (storage.Any(item => item.Reason is "source-unavailable" or "destination-unavailable") ||
             !waitingOrders.IsEmpty && state.Vehicles.All(vehicle => vehicle.Health != FleetHealth.Available));
         return new(traffic, storage, waitingOrders, cycles.ToImmutable(), closedCycle, releaseScheduled, externalInput);

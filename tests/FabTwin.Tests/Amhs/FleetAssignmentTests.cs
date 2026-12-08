@@ -154,7 +154,7 @@ public sealed class FleetAssignmentTests
         {
         }
 
-        public Fixture(FleetDefinition definition, bool withMcs = false)
+        public Fixture(FleetDefinition definition, bool withMcs = false, IReadOnlyList<CarrierRecord>? carriers = null)
         {
             var material = new MaterialModule();
             var equipment = new EquipmentModule(material);
@@ -172,7 +172,8 @@ public sealed class FleetAssignmentTests
                 dispatchPlanners: mcs is null ? [fleet] : [mcs, fleet]);
 
             Submit("material", MaterialModule.SeedCommand, new MaterialSeed(
-                [new(First, 25, StockA), new(Second, 25, StockB)], [new(new("wafer"), WaferSlot)], [],
+                carriers is null ? [new(First, 25, StockA), new(Second, 25, StockB)] : [.. carriers],
+                [new(new("wafer"), WaferSlot)], [],
                 [.. definition.Endpoints.Select(endpoint => endpoint.Location),
                     .. definition.Vehicles.Select(vehicle => VehicleSlot(vehicle.Id))]), 0, EventPhase.Completion);
             Submit("equipment", EquipmentCommands.Configure,
