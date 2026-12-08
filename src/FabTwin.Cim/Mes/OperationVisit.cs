@@ -10,12 +10,18 @@ public enum VisitState
     CreatingProcessJob, CreatingControlJob, StartingJob, Processing, RevokingAccess, ReadyToUnload,
     AwaitingOutbound, Completed, Held, Failed, Cancelled
 }
+public enum TransportPurpose { InitialInbound, InterOperationInbound, StagingReturn, FinalStorage }
+public sealed record VisitTransport(string OrderId, TransportPurpose Purpose, CarrierLocation Source, CarrierLocation Destination,
+    int Attempt, string? ExecutionId = null, long? OrderVersion = null);
 
 public sealed record OperationVisit(string Id, string LotId, int RouteRevision, string OperationId, int Index, int Attempt,
     SimTime ReadySince, VisitState Status, long Version, EquipmentId? Equipment = null, LoadPortId? Port = null,
     string? InboundOrderId = null, string? OutboundOrderId = null, string? ProcessJobId = null, string? ControlJobId = null,
     string? HostRequestId = null, string? Reason = null, SimTime? StartedAt = null, SimTime? FinishedAt = null,
-    long? InboundOrderVersion = null, VisitCompletion? Completion = null);
+    long? InboundOrderVersion = null, VisitCompletion? Completion = null)
+{
+    public ImmutableArray<VisitTransport> TransportHistory { get; init; } = [];
+}
 
 public sealed record VisitCompletion(string VisitId, EquipmentId Equipment, CarrierId Carrier, string RecipeId,
     string ProcessJobId, string ControlJobId, string OutboundOrderId, string OutboundExecutionId,
@@ -36,6 +42,8 @@ public sealed partial class MesModule
     {
         if (Read(view) is not { } state)
             return null;
+        if (ProposeVisitProgress(state, view) is { } progress)
+            return progress;
         foreach (var lot in state.Lots.OrderBy(item => item.ReleasedAt).ThenBy(item => item.Definition.Id, StringComparer.Ordinal))
         {
             if (NextVisitIndex(state, lot) is not { } index)

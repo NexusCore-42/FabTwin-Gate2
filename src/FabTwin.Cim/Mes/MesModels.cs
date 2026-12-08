@@ -23,9 +23,12 @@ public sealed record MesState(ImmutableArray<RouteDefinition> Routes, ImmutableA
     public ImmutableArray<ProductionTool> Tools { get; init; } = [];
     public ImmutableArray<DispatchDecision> Decisions { get; init; } = [];
     public ImmutableArray<DispatchCandidate> Waits { get; init; } = [];
+    public ProductionTransportSettings? Transport { get; init; }
 }
 
-public sealed record ConfigureMes(ImmutableArray<RouteDefinition> Routes, ImmutableArray<ProductionTool>? Tools = null);
+public sealed record ProductionTransportSettings(SimDuration Timeout, SimDuration PickupDelay, SimDuration DockDelay, SimDuration CompletionDelay);
+public sealed record ConfigureMes(ImmutableArray<RouteDefinition> Routes, ImmutableArray<ProductionTool>? Tools = null,
+    ProductionTransportSettings? Transport = null);
 public sealed record LotAction(string LotId, long? ExpectedVersion = null, string? Reason = null);
 
 public static class MesCommands
@@ -38,4 +41,5 @@ public static class MesCommands
     public const string Cancel = "mes.cancel";
     internal const string OpenVisit = "mes.open-visit";
     internal const string Dispatch = "mes.dispatch";
+    internal const string Advance = "mes.advance";
 }

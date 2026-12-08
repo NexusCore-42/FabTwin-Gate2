@@ -25,41 +25,39 @@ public sealed partial record Gate2ScenarioConfiguration(
 {
     private static readonly string[] Sections = ["equipment", "carrierPositions", "carriers", "wafers", "commands", "amhs", "eap", "recipes", "archetypes"];
 
-    public static Gate2ScenarioConfiguration Load(string path) => LoadDocument(path, fleetMode: false).Scenario;
+    public static Gate2ScenarioConfiguration Load(string path) => LoadDocument(path, Layout.Equipment).Scenario;
 
-    public static Gate2ScenarioConfiguration Parse(string yaml) => ParseDocument(yaml, null, fleetMode: false).Scenario;
+    public static Gate2ScenarioConfiguration Parse(string yaml) => ParseDocument(yaml, null, Layout.Equipment).Scenario;
 
     internal static Gate3aScenarioConfiguration LoadFleet(string path)
     {
-        var (scenario, fleet) = LoadDocument(path, fleetMode: true);
-        return new Gate3aScenarioConfiguration(scenario, fleet!);
+        var parsed = LoadDocument(path, Layout.Fleet);
+        return new Gate3aScenarioConfiguration(parsed.Scenario, parsed.Fleet!);
     }
 
     internal static Gate3aScenarioConfiguration ParseFleet(string yaml)
     {
-        var (scenario, fleet) = ParseDocument(yaml, null, fleetMode: true);
-        return new Gate3aScenarioConfiguration(scenario, fleet!);
+        var parsed = ParseDocument(yaml, null, Layout.Fleet);
+        return new Gate3aScenarioConfiguration(parsed.Scenario, parsed.Fleet!);
     }
 
-    private static (Gate2ScenarioConfiguration Scenario, FleetDefinition? Fleet) LoadDocument(string path, bool fleetMode)
+    private static ParsedScenario LoadDocument(string path, Layout layout)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         var source = Path.GetFullPath(path);
-        return ParseDocument(ReadFile(source), reference => ReadFile(Path.GetFullPath(reference, Path.GetDirectoryName(source)!)), fleetMode);
+        return ParseDocument(ReadFile(source), reference => ReadFile(Path.GetFullPath(reference, Path.GetDirectoryName(source)!)), layout);
 
         static string ReadFile(string file) => File.ReadAllText(file, new UTF8Encoding(false, true));
     }
 
-    private static (Gate2ScenarioConfiguration Scenario, FleetDefinition? Fleet) ParseDocument(
-        string yaml, Func<string, string>? loadReference, bool fleetMode)
+    private static ParsedScenario ParseDocument(string yaml, Func<string, string>? loadReference, Layout layout)
     {
         ArgumentNullException.ThrowIfNull(yaml);
-        var (scalars, sections) = ReadDocument(yaml, fleetMode);
+        var (scalars, sections) = ReadDocument(yaml, layout);
         var schema = Required(scalars, "schemaVersion");
-        int schemaVersion = fleetMode ? 3 : 2;
-        string gate = fleetMode ? "Gate 3A" : "Gate 2";
-        if (ReadNonnegativeInt64(schema, "schemaVersion") != schemaVersion)
-            throw new ScenarioConfigurationException(FormattableString.Invariant($"{gate} requires schemaVersion {schemaVersion}."), schema.Line);
+        string gate = LayoutName(layout);
+        if (ReadNonnegativeInt64(schema, "schemaVersion") != (int)layout)
+            throw new ScenarioConfigurationException(FormattableString.Invariant($"{gate} requires schemaVersion {(int)layout}."), schema.Line);
         var seed = Required(scalars, "seed");
         if (!ulong.TryParse(StripPlainComment(seed.Text), NumberStyles.None, CultureInfo.InvariantCulture, out var seedValue))
             throw new ScenarioConfigurationException("seed must be a decimal unsigned 64-bit integer.", seed.Line);
@@ -89,7 +87,12 @@ public sealed partial record Gate2ScenarioConfiguration(
         var carrierPositions = ReadSection(sections, "carrierPositions").Select(ParseCarrierPosition).ToImmutableArray();
         var carriers = ReadSection(sections, "carriers").Select(ParseCarrier).ToImmutableArray();
         var wafers = ReadSection(sections, "wafers").Select(ParseWafer).ToImmutableArray();
-        var commandSource = fleetMode ? "gate3a-scenario" : "gate2-scenario";
+        var commandSource = layout switch
+        {
+            Layout.Equipment => "gate2-scenario",
+            Layout.Fleet => "gate3a-scenario",
+            _ => "gate3b-scenario"
+        };
         var commands = ReadSection(sections, "commands").Select(row => ParseCommand(row, commandSource)).ToImmutableArray();
         EnsureUnique(carriers.Select(item => item.Id.Value), "carrier");
         EnsureUnique(wafers.Select(item => item.Id.Value), "wafer");
@@ -99,7 +102,7 @@ public sealed partial record Gate2ScenarioConfiguration(
         if (carrierPositions.Distinct().Count() != carrierPositions.Length)
             throw new ScenarioConfigurationException("Carrier positions must be unique.");
 
-        var fleet = fleetMode ? ParseFleetDefinition(sections, equipment) : null;
+        var fleet = layout != Layout.Equipment ? ParseFleetDefinition(sections, equipment) : null;
         if (fleet is not null)
         {
             var fleetPositions = fleet.Endpoints.Select(endpoint => endpoint.Location)
@@ -166,7 +169,9 @@ public sealed partial record Gate2ScenarioConfiguration(
             amhs,
             ParseEap(ReadSection(sections, "eap")),
             recipes.IsEmpty ? null : recipes);
-        return (configuration, fleet);
+        return new ParsedScenario(configuration, fleet, layout == Layout.Production
+            ? ParseProductionDefinition(sections, configuration, fleet!)
+            : null);
 
         IReadOnlyList<Row> ReadReference(string field, string section)
         {
@@ -346,7 +351,7 @@ public sealed partial record Gate2ScenarioConfiguration(
         sections.TryGetValue(name, out var rows) ? rows : [];
 
     private static (Dictionary<string, Field> Scalars, Dictionary<string, List<Row>> Sections) ReadDocument(
-        string yaml, bool fleetMode = false)
+        string yaml, Layout layout = Layout.Equipment)
     {
         var scalars = new Dictionary<string, Field>(StringComparer.Ordinal);
         var sections = new Dictionary<string, List<Row>>(StringComparer.Ordinal);
@@ -357,12 +362,14 @@ public sealed partial record Gate2ScenarioConfiguration(
             if (line.Indent != 0)
                 throw new ScenarioConfigurationException("Expected a top-level configuration field.", line.Number);
             var (key, field) = ParseField(line.Text, line.Number);
-            bool legacySection = Sections.Contains(key, StringComparer.Ordinal) && (!fleetMode || key != "amhs");
-            if (!legacySection && (!fleetMode || !FleetSections.Contains(key, StringComparer.Ordinal)))
+            bool legacySection = Sections.Contains(key, StringComparer.Ordinal) && (layout == Layout.Equipment || key != "amhs");
+            bool fleetSection = layout != Layout.Equipment && FleetSections.Contains(key, StringComparer.Ordinal);
+            bool productionSection = layout == Layout.Production && ProductionSections.Contains(key, StringComparer.Ordinal);
+            if (!legacySection && !fleetSection && !productionSection)
             {
                 if (key is not ("schemaVersion" or "seed" or "untilMicroseconds" or "maxEventsPerTime" or "maxDelta" or
                     "archetypesFile" or "toolsFile"))
-                    throw new ScenarioConfigurationException($"Unknown {(fleetMode ? "Gate 3A" : "Gate 2")} field '{key}'.", line.Number);
+                    throw new ScenarioConfigurationException($"Unknown {LayoutName(layout)} field '{key}'.", line.Number);
                 Add(scalars, key, field);
                 continue;
             }
@@ -404,4 +411,16 @@ public sealed partial record Gate2ScenarioConfiguration(
     }
 
     private sealed record Row(int Line, Dictionary<string, Field> Fields);
+
+    private enum Layout { Equipment = 2, Fleet = 3, Production = 4 }
+
+    private static string LayoutName(Layout layout) => layout switch
+    {
+        Layout.Equipment => "Gate 2",
+        Layout.Fleet => "Gate 3A",
+        _ => "Gate 3B"
+    };
+
+    private sealed record ParsedScenario(Gate2ScenarioConfiguration Scenario, FleetDefinition? Fleet,
+        Gate3bScenarioConfiguration? Production);
 }

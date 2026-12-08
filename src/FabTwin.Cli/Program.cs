@@ -21,6 +21,8 @@ internal static class Program
           FabTwin.Cli gate2-replay <journal.jsonl>
           FabTwin.Cli gate3a-run <scenario.yaml> <journal.jsonl> [--report-dir <path>]
           FabTwin.Cli gate3a-replay <journal.jsonl> [--report-dir <path>]
+          FabTwin.Cli gate3b-run <scenario.yaml> <journal.jsonl>
+          FabTwin.Cli gate3b-replay <journal.jsonl>
         """;
 
     public static int Main(string[] args)
@@ -59,6 +61,10 @@ internal static class Program
                     return Gate2ScenarioRunner.RunFleet(scenario, journal, fleetOptions);
                 case ["gate3a-replay", var journal, .. var replayOptions]:
                     return Gate2ScenarioRunner.ReplayFleet(journal, replayOptions);
+                case ["gate3b-run", var scenario, var journal]:
+                    return Gate2ScenarioRunner.RunProduction(scenario, journal);
+                case ["gate3b-replay", var journal]:
+                    return Gate2ScenarioRunner.ReplayProduction(journal);
                 default:
                     Console.Error.WriteLine(Usage);
                     return 2;
