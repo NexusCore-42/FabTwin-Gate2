@@ -1,0 +1,950 @@
+# Six lots, two reentrant route revisions, 25 wafers per FOUP, and no externally scripted production steps.
+schemaVersion: 4
+seed: 928
+untilMicroseconds: 16000
+equipment:
+  - id: clean-01
+    recipeIds: ["R-CLEAN-A","R-CLEAN-B"]
+    chambers: [{"id":{"value":"ch-a"},"capacity":1,"recipes":[{"recipeId":"R-CLEAN-A","setupDuration":{"microseconds":1},"processingDuration":{"microseconds":2}},{"recipeId":"R-CLEAN-B","setupDuration":{"microseconds":1},"processingDuration":{"microseconds":3}}]}]
+    loadPorts: [{"id":{"value":"port-clean-01"},"accessMode":"Automatic"}]
+    robots: [{"id":{"value":"robot"},"endEffectors":1,"transferDuration":{"microseconds":2}}]
+    modules: []
+  - id: fur-01
+    recipeIds: ["R-FURNACE-A","R-FURNACE-B"]
+    chambers: [{"id":{"value":"ch-a"},"capacity":1,"recipes":[{"recipeId":"R-FURNACE-A","setupDuration":{"microseconds":1},"processingDuration":{"microseconds":2}},{"recipeId":"R-FURNACE-B","setupDuration":{"microseconds":1},"processingDuration":{"microseconds":3}}]}]
+    loadPorts: [{"id":{"value":"port-fur-01"},"accessMode":"Automatic"}]
+    robots: [{"id":{"value":"robot"},"endEffectors":1,"transferDuration":{"microseconds":2}}]
+    modules: []
+  - id: litho-01
+    recipeIds: ["R-LITHO-A","R-LITHO-B"]
+    chambers: [{"id":{"value":"ch-a"},"capacity":1,"recipes":[{"recipeId":"R-LITHO-A","setupDuration":{"microseconds":1},"processingDuration":{"microseconds":2}},{"recipeId":"R-LITHO-B","setupDuration":{"microseconds":1},"processingDuration":{"microseconds":3}}]}]
+    loadPorts: [{"id":{"value":"port-litho-01"},"accessMode":"Automatic"}]
+    robots: [{"id":{"value":"robot"},"endEffectors":1,"transferDuration":{"microseconds":2}}]
+    modules: []
+  - id: litho-02
+    recipeIds: ["R-LITHO-A","R-LITHO-B"]
+    chambers: [{"id":{"value":"ch-a"},"capacity":1,"recipes":[{"recipeId":"R-LITHO-A","setupDuration":{"microseconds":1},"processingDuration":{"microseconds":2}},{"recipeId":"R-LITHO-B","setupDuration":{"microseconds":1},"processingDuration":{"microseconds":3}}]}]
+    loadPorts: [{"id":{"value":"port-litho-02"},"accessMode":"Automatic"}]
+    robots: [{"id":{"value":"robot"},"endEffectors":1,"transferDuration":{"microseconds":2}}]
+    modules: []
+  - id: etch-01
+    recipeIds: ["R-ETCH-A","R-ETCH-B"]
+    chambers: [{"id":{"value":"ch-a"},"capacity":1,"recipes":[{"recipeId":"R-ETCH-A","setupDuration":{"microseconds":1},"processingDuration":{"microseconds":2}},{"recipeId":"R-ETCH-B","setupDuration":{"microseconds":1},"processingDuration":{"microseconds":3}}]}]
+    loadPorts: [{"id":{"value":"port-etch-01"},"accessMode":"Automatic"}]
+    robots: [{"id":{"value":"robot"},"endEffectors":1,"transferDuration":{"microseconds":2}}]
+    modules: []
+  - id: etch-02
+    recipeIds: ["R-ETCH-A","R-ETCH-B"]
+    chambers: [{"id":{"value":"ch-a"},"capacity":1,"recipes":[{"recipeId":"R-ETCH-A","setupDuration":{"microseconds":1},"processingDuration":{"microseconds":2}},{"recipeId":"R-ETCH-B","setupDuration":{"microseconds":1},"processingDuration":{"microseconds":3}}]}]
+    loadPorts: [{"id":{"value":"port-etch-02"},"accessMode":"Automatic"}]
+    robots: [{"id":{"value":"robot"},"endEffectors":1,"transferDuration":{"microseconds":2}}]
+    modules: []
+  - id: pvd-01
+    recipeIds: ["R-PVD-A","R-PVD-B"]
+    chambers: [{"id":{"value":"ch-a"},"capacity":1,"recipes":[{"recipeId":"R-PVD-A","setupDuration":{"microseconds":1},"processingDuration":{"microseconds":2}},{"recipeId":"R-PVD-B","setupDuration":{"microseconds":1},"processingDuration":{"microseconds":3}}]}]
+    loadPorts: [{"id":{"value":"port-pvd-01"},"accessMode":"Automatic"}]
+    robots: [{"id":{"value":"robot"},"endEffectors":1,"transferDuration":{"microseconds":2}}]
+    modules: []
+  - id: cmp-01
+    recipeIds: ["R-CMP-A","R-CMP-B"]
+    chambers: [{"id":{"value":"ch-a"},"capacity":1,"recipes":[{"recipeId":"R-CMP-A","setupDuration":{"microseconds":1},"processingDuration":{"microseconds":2}},{"recipeId":"R-CMP-B","setupDuration":{"microseconds":1},"processingDuration":{"microseconds":3}}]}]
+    loadPorts: [{"id":{"value":"port-cmp-01"},"accessMode":"Automatic"}]
+    robots: [{"id":{"value":"robot"},"endEffectors":1,"transferDuration":{"microseconds":2}}]
+    modules: []
+  - id: metro-01
+    recipeIds: ["R-METROLOGY-A","R-METROLOGY-B"]
+    chambers: [{"id":{"value":"ch-a"},"capacity":1,"recipes":[{"recipeId":"R-METROLOGY-A","setupDuration":{"microseconds":1},"processingDuration":{"microseconds":2}},{"recipeId":"R-METROLOGY-B","setupDuration":{"microseconds":1},"processingDuration":{"microseconds":3}}]}]
+    loadPorts: [{"id":{"value":"port-metro-01"},"accessMode":"Automatic"}]
+    robots: [{"id":{"value":"robot"},"endEffectors":1,"transferDuration":{"microseconds":2}}]
+    modules: []
+nodes:
+  - id: stock-node
+    capacity: 3
+  - id: buffer-node
+    capacity: 3
+  - id: clean-01-node
+    capacity: 3
+  - id: fur-01-node
+    capacity: 3
+  - id: litho-01-node
+    capacity: 3
+  - id: litho-02-node
+    capacity: 3
+  - id: etch-01-node
+    capacity: 3
+  - id: etch-02-node
+    capacity: 3
+  - id: pvd-01-node
+    capacity: 3
+  - id: cmp-01-node
+    capacity: 3
+  - id: metro-01-node
+    capacity: 3
+segments:
+  - id: segment-1
+    from: stock-node
+    to: buffer-node
+    travelMicroseconds: 3
+    capacity: 1
+    zone: shared
+  - id: segment-2
+    from: buffer-node
+    to: clean-01-node
+    travelMicroseconds: 4
+    capacity: 1
+  - id: segment-3
+    from: clean-01-node
+    to: fur-01-node
+    travelMicroseconds: 5
+    capacity: 1
+    zone: shared
+  - id: segment-4
+    from: fur-01-node
+    to: litho-01-node
+    travelMicroseconds: 3
+    capacity: 1
+  - id: segment-5
+    from: litho-01-node
+    to: litho-02-node
+    travelMicroseconds: 4
+    capacity: 1
+    zone: shared
+  - id: segment-6
+    from: litho-02-node
+    to: etch-01-node
+    travelMicroseconds: 5
+    capacity: 1
+  - id: segment-7
+    from: etch-01-node
+    to: etch-02-node
+    travelMicroseconds: 3
+    capacity: 1
+    zone: shared
+  - id: segment-8
+    from: etch-02-node
+    to: pvd-01-node
+    travelMicroseconds: 4
+    capacity: 1
+  - id: segment-9
+    from: pvd-01-node
+    to: cmp-01-node
+    travelMicroseconds: 5
+    capacity: 1
+    zone: shared
+  - id: segment-10
+    from: cmp-01-node
+    to: metro-01-node
+    travelMicroseconds: 3
+    capacity: 1
+  - id: segment-11
+    from: metro-01-node
+    to: stock-node
+    travelMicroseconds: 4
+    capacity: 1
+    zone: shared
+zones:
+  - id: shared
+    capacity: 1
+vehicles:
+  - id: oht-1
+    initialNode: stock-node
+  - id: oht-2
+    initialNode: buffer-node
+  - id: oht-3
+    initialNode: stock-node
+endpoints:
+  - kind: StockerSlot
+    owner: stock
+    slot: 1
+    node: stock-node
+  - kind: StockerSlot
+    owner: stock
+    slot: 2
+    node: stock-node
+  - kind: StockerSlot
+    owner: stock
+    slot: 3
+    node: stock-node
+  - kind: StockerSlot
+    owner: stock
+    slot: 4
+    node: stock-node
+  - kind: StockerSlot
+    owner: stock
+    slot: 5
+    node: stock-node
+  - kind: BufferSlot
+    owner: buffer
+    slot: 1
+    node: buffer-node
+  - kind: LoadPort
+    owner: port-clean-01
+    slot: 1
+    node: clean-01-node
+    equipment: clean-01
+  - kind: LoadPort
+    owner: port-fur-01
+    slot: 1
+    node: fur-01-node
+    equipment: fur-01
+  - kind: LoadPort
+    owner: port-litho-01
+    slot: 1
+    node: litho-01-node
+    equipment: litho-01
+  - kind: LoadPort
+    owner: port-litho-02
+    slot: 1
+    node: litho-02-node
+    equipment: litho-02
+  - kind: LoadPort
+    owner: port-etch-01
+    slot: 1
+    node: etch-01-node
+    equipment: etch-01
+  - kind: LoadPort
+    owner: port-etch-02
+    slot: 1
+    node: etch-02-node
+    equipment: etch-02
+  - kind: LoadPort
+    owner: port-pvd-01
+    slot: 1
+    node: pvd-01-node
+    equipment: pvd-01
+  - kind: LoadPort
+    owner: port-cmp-01
+    slot: 1
+    node: cmp-01-node
+    equipment: cmp-01
+  - kind: LoadPort
+    owner: port-metro-01
+    slot: 1
+    node: metro-01-node
+    equipment: metro-01
+carriers:
+  - id: foup-1
+    capacity: 25
+    kind: StockerSlot
+    owner: stock
+    slot: 1
+  - id: foup-2
+    capacity: 25
+    kind: StockerSlot
+    owner: stock
+    slot: 2
+  - id: foup-3
+    capacity: 25
+    kind: StockerSlot
+    owner: stock
+    slot: 3
+  - id: foup-4
+    capacity: 25
+    kind: StockerSlot
+    owner: stock
+    slot: 4
+  - id: foup-5
+    capacity: 25
+    kind: StockerSlot
+    owner: stock
+    slot: 5
+  - id: foup-6
+    capacity: 25
+    kind: BufferSlot
+    owner: buffer
+    slot: 1
+wafers:
+  - id: foup-1-w01
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 1
+  - id: foup-1-w02
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 2
+  - id: foup-1-w03
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 3
+  - id: foup-1-w04
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 4
+  - id: foup-1-w05
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 5
+  - id: foup-1-w06
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 6
+  - id: foup-1-w07
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 7
+  - id: foup-1-w08
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 8
+  - id: foup-1-w09
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 9
+  - id: foup-1-w10
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 10
+  - id: foup-1-w11
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 11
+  - id: foup-1-w12
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 12
+  - id: foup-1-w13
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 13
+  - id: foup-1-w14
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 14
+  - id: foup-1-w15
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 15
+  - id: foup-1-w16
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 16
+  - id: foup-1-w17
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 17
+  - id: foup-1-w18
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 18
+  - id: foup-1-w19
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 19
+  - id: foup-1-w20
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 20
+  - id: foup-1-w21
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 21
+  - id: foup-1-w22
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 22
+  - id: foup-1-w23
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 23
+  - id: foup-1-w24
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 24
+  - id: foup-1-w25
+    kind: CarrierSlot
+    owner: foup-1
+    slot: 25
+  - id: foup-2-w01
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 1
+  - id: foup-2-w02
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 2
+  - id: foup-2-w03
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 3
+  - id: foup-2-w04
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 4
+  - id: foup-2-w05
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 5
+  - id: foup-2-w06
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 6
+  - id: foup-2-w07
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 7
+  - id: foup-2-w08
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 8
+  - id: foup-2-w09
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 9
+  - id: foup-2-w10
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 10
+  - id: foup-2-w11
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 11
+  - id: foup-2-w12
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 12
+  - id: foup-2-w13
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 13
+  - id: foup-2-w14
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 14
+  - id: foup-2-w15
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 15
+  - id: foup-2-w16
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 16
+  - id: foup-2-w17
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 17
+  - id: foup-2-w18
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 18
+  - id: foup-2-w19
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 19
+  - id: foup-2-w20
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 20
+  - id: foup-2-w21
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 21
+  - id: foup-2-w22
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 22
+  - id: foup-2-w23
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 23
+  - id: foup-2-w24
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 24
+  - id: foup-2-w25
+    kind: CarrierSlot
+    owner: foup-2
+    slot: 25
+  - id: foup-3-w01
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 1
+  - id: foup-3-w02
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 2
+  - id: foup-3-w03
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 3
+  - id: foup-3-w04
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 4
+  - id: foup-3-w05
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 5
+  - id: foup-3-w06
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 6
+  - id: foup-3-w07
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 7
+  - id: foup-3-w08
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 8
+  - id: foup-3-w09
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 9
+  - id: foup-3-w10
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 10
+  - id: foup-3-w11
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 11
+  - id: foup-3-w12
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 12
+  - id: foup-3-w13
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 13
+  - id: foup-3-w14
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 14
+  - id: foup-3-w15
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 15
+  - id: foup-3-w16
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 16
+  - id: foup-3-w17
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 17
+  - id: foup-3-w18
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 18
+  - id: foup-3-w19
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 19
+  - id: foup-3-w20
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 20
+  - id: foup-3-w21
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 21
+  - id: foup-3-w22
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 22
+  - id: foup-3-w23
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 23
+  - id: foup-3-w24
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 24
+  - id: foup-3-w25
+    kind: CarrierSlot
+    owner: foup-3
+    slot: 25
+  - id: foup-4-w01
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 1
+  - id: foup-4-w02
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 2
+  - id: foup-4-w03
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 3
+  - id: foup-4-w04
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 4
+  - id: foup-4-w05
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 5
+  - id: foup-4-w06
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 6
+  - id: foup-4-w07
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 7
+  - id: foup-4-w08
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 8
+  - id: foup-4-w09
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 9
+  - id: foup-4-w10
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 10
+  - id: foup-4-w11
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 11
+  - id: foup-4-w12
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 12
+  - id: foup-4-w13
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 13
+  - id: foup-4-w14
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 14
+  - id: foup-4-w15
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 15
+  - id: foup-4-w16
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 16
+  - id: foup-4-w17
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 17
+  - id: foup-4-w18
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 18
+  - id: foup-4-w19
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 19
+  - id: foup-4-w20
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 20
+  - id: foup-4-w21
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 21
+  - id: foup-4-w22
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 22
+  - id: foup-4-w23
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 23
+  - id: foup-4-w24
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 24
+  - id: foup-4-w25
+    kind: CarrierSlot
+    owner: foup-4
+    slot: 25
+  - id: foup-5-w01
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 1
+  - id: foup-5-w02
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 2
+  - id: foup-5-w03
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 3
+  - id: foup-5-w04
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 4
+  - id: foup-5-w05
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 5
+  - id: foup-5-w06
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 6
+  - id: foup-5-w07
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 7
+  - id: foup-5-w08
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 8
+  - id: foup-5-w09
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 9
+  - id: foup-5-w10
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 10
+  - id: foup-5-w11
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 11
+  - id: foup-5-w12
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 12
+  - id: foup-5-w13
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 13
+  - id: foup-5-w14
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 14
+  - id: foup-5-w15
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 15
+  - id: foup-5-w16
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 16
+  - id: foup-5-w17
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 17
+  - id: foup-5-w18
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 18
+  - id: foup-5-w19
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 19
+  - id: foup-5-w20
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 20
+  - id: foup-5-w21
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 21
+  - id: foup-5-w22
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 22
+  - id: foup-5-w23
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 23
+  - id: foup-5-w24
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 24
+  - id: foup-5-w25
+    kind: CarrierSlot
+    owner: foup-5
+    slot: 25
+  - id: foup-6-w01
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 1
+  - id: foup-6-w02
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 2
+  - id: foup-6-w03
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 3
+  - id: foup-6-w04
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 4
+  - id: foup-6-w05
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 5
+  - id: foup-6-w06
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 6
+  - id: foup-6-w07
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 7
+  - id: foup-6-w08
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 8
+  - id: foup-6-w09
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 9
+  - id: foup-6-w10
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 10
+  - id: foup-6-w11
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 11
+  - id: foup-6-w12
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 12
+  - id: foup-6-w13
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 13
+  - id: foup-6-w14
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 14
+  - id: foup-6-w15
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 15
+  - id: foup-6-w16
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 16
+  - id: foup-6-w17
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 17
+  - id: foup-6-w18
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 18
+  - id: foup-6-w19
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 19
+  - id: foup-6-w20
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 20
+  - id: foup-6-w21
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 21
+  - id: foup-6-w22
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 22
+  - id: foup-6-w23
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 23
+  - id: foup-6-w24
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 24
+  - id: foup-6-w25
+    kind: CarrierSlot
+    owner: foup-6
+    slot: 25
+routes:
+  - id: route-a
+    revision: 1
+    products: ["product-a"]
+    operations: [{"id":"clean-1","equipmentGroup":"CLEAN","recipeId":"R-CLEAN-A"},{"id":"oxidation","equipmentGroup":"FURNACE","recipeId":"R-FURNACE-A"},{"id":"litho-1","equipmentGroup":"LITHO","recipeId":"R-LITHO-A"},{"id":"etch-1","equipmentGroup":"ETCH","recipeId":"R-ETCH-A"},{"id":"metrology-1","equipmentGroup":"METROLOGY","recipeId":"R-METROLOGY-A"},{"id":"deposition","equipmentGroup":"PVD","recipeId":"R-PVD-A"},{"id":"litho-2","equipmentGroup":"LITHO","recipeId":"R-LITHO-A"},{"id":"etch-2","equipmentGroup":"ETCH","recipeId":"R-ETCH-A"},{"id":"clean-2","equipmentGroup":"CLEAN","recipeId":"R-CLEAN-A"},{"id":"cmp","equipmentGroup":"CMP","recipeId":"R-CMP-A"},{"id":"litho-3","equipmentGroup":"LITHO","recipeId":"R-LITHO-A"},{"id":"final-metrology","equipmentGroup":"METROLOGY","recipeId":"R-METROLOGY-A"}]
+  - id: route-b
+    revision: 2
+    products: ["product-b"]
+    operations: [{"id":"clean-1","equipmentGroup":"CLEAN","recipeId":"R-CLEAN-B"},{"id":"oxidation","equipmentGroup":"FURNACE","recipeId":"R-FURNACE-B"},{"id":"litho-1","equipmentGroup":"LITHO","recipeId":"R-LITHO-B"},{"id":"etch-1","equipmentGroup":"ETCH","recipeId":"R-ETCH-B"},{"id":"metrology-1","equipmentGroup":"METROLOGY","recipeId":"R-METROLOGY-B"},{"id":"deposition","equipmentGroup":"PVD","recipeId":"R-PVD-B"},{"id":"litho-2","equipmentGroup":"LITHO","recipeId":"R-LITHO-B"},{"id":"etch-2","equipmentGroup":"ETCH","recipeId":"R-ETCH-B"},{"id":"clean-2","equipmentGroup":"CLEAN","recipeId":"R-CLEAN-B"},{"id":"cmp","equipmentGroup":"CMP","recipeId":"R-CMP-B"},{"id":"litho-3","equipmentGroup":"LITHO","recipeId":"R-LITHO-B"},{"id":"final-metrology","equipmentGroup":"METROLOGY","recipeId":"R-METROLOGY-B"}]
+tools:
+  - group: CLEAN
+    equipment: clean-01
+    port: port-clean-01
+  - group: FURNACE
+    equipment: fur-01
+    port: port-fur-01
+  - group: LITHO
+    equipment: litho-01
+    port: port-litho-01
+  - group: LITHO
+    equipment: litho-02
+    port: port-litho-02
+  - group: ETCH
+    equipment: etch-01
+    port: port-etch-01
+  - group: ETCH
+    equipment: etch-02
+    port: port-etch-02
+  - group: PVD
+    equipment: pvd-01
+    port: port-pvd-01
+  - group: CMP
+    equipment: cmp-01
+    port: port-cmp-01
+  - group: METROLOGY
+    equipment: metro-01
+    port: port-metro-01
+production:
+  - timeoutMicroseconds: 1000
+    pickupMicroseconds: 2
+    dockMicroseconds: 2
+    completionMicroseconds: 2
+lots:
+  - id: lot-a001
+    product: product-a
+    route: route-a
+    revision: 1
+    priority: 3
+    releaseMicroseconds: 5
+    carrier: foup-1
+    wafers: ["foup-1-w01","foup-1-w02","foup-1-w03","foup-1-w04","foup-1-w05","foup-1-w06","foup-1-w07","foup-1-w08","foup-1-w09","foup-1-w10","foup-1-w11","foup-1-w12","foup-1-w13","foup-1-w14","foup-1-w15","foup-1-w16","foup-1-w17","foup-1-w18","foup-1-w19","foup-1-w20","foup-1-w21","foup-1-w22","foup-1-w23","foup-1-w24","foup-1-w25"]
+  - id: lot-a002
+    product: product-a
+    route: route-a
+    revision: 1
+    priority: 3
+    releaseMicroseconds: 5
+    carrier: foup-2
+    wafers: ["foup-2-w01","foup-2-w02","foup-2-w03","foup-2-w04","foup-2-w05","foup-2-w06","foup-2-w07","foup-2-w08","foup-2-w09","foup-2-w10","foup-2-w11","foup-2-w12","foup-2-w13","foup-2-w14","foup-2-w15","foup-2-w16","foup-2-w17","foup-2-w18","foup-2-w19","foup-2-w20","foup-2-w21","foup-2-w22","foup-2-w23","foup-2-w24","foup-2-w25"]
+  - id: lot-a003
+    product: product-a
+    route: route-a
+    revision: 1
+    priority: 3
+    releaseMicroseconds: 7
+    carrier: foup-3
+    wafers: ["foup-3-w01","foup-3-w02","foup-3-w03","foup-3-w04","foup-3-w05","foup-3-w06","foup-3-w07","foup-3-w08","foup-3-w09","foup-3-w10","foup-3-w11","foup-3-w12","foup-3-w13","foup-3-w14","foup-3-w15","foup-3-w16","foup-3-w17","foup-3-w18","foup-3-w19","foup-3-w20","foup-3-w21","foup-3-w22","foup-3-w23","foup-3-w24","foup-3-w25"]
+  - id: lot-b001
+    product: product-b
+    route: route-b
+    revision: 2
+    priority: 3
+    releaseMicroseconds: 5
+    carrier: foup-4
+    wafers: ["foup-4-w01","foup-4-w02","foup-4-w03","foup-4-w04","foup-4-w05","foup-4-w06","foup-4-w07","foup-4-w08","foup-4-w09","foup-4-w10","foup-4-w11","foup-4-w12","foup-4-w13","foup-4-w14","foup-4-w15","foup-4-w16","foup-4-w17","foup-4-w18","foup-4-w19","foup-4-w20","foup-4-w21","foup-4-w22","foup-4-w23","foup-4-w24","foup-4-w25"]
+  - id: lot-b002
+    product: product-b
+    route: route-b
+    revision: 2
+    priority: 3
+    releaseMicroseconds: 6
+    carrier: foup-5
+    wafers: ["foup-5-w01","foup-5-w02","foup-5-w03","foup-5-w04","foup-5-w05","foup-5-w06","foup-5-w07","foup-5-w08","foup-5-w09","foup-5-w10","foup-5-w11","foup-5-w12","foup-5-w13","foup-5-w14","foup-5-w15","foup-5-w16","foup-5-w17","foup-5-w18","foup-5-w19","foup-5-w20","foup-5-w21","foup-5-w22","foup-5-w23","foup-5-w24","foup-5-w25"]
+  - id: lot-b003
+    product: product-b
+    route: route-b
+    revision: 2
+    priority: 3
+    releaseMicroseconds: 7
+    carrier: foup-6
+    wafers: ["foup-6-w01","foup-6-w02","foup-6-w03","foup-6-w04","foup-6-w05","foup-6-w06","foup-6-w07","foup-6-w08","foup-6-w09","foup-6-w10","foup-6-w11","foup-6-w12","foup-6-w13","foup-6-w14","foup-6-w15","foup-6-w16","foup-6-w17","foup-6-w18","foup-6-w19","foup-6-w20","foup-6-w21","foup-6-w22","foup-6-w23","foup-6-w24","foup-6-w25"]
+eap:
+  - definition: {"delay":{"microseconds":1},"timeout":{"microseconds":20},"duplicateMessages":false}
+commands: []

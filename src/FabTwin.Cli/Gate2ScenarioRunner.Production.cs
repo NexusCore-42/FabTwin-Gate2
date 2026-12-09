@@ -5,6 +5,7 @@ using FabTwin.Cim.Mes;
 using FabTwin.Cli.Configuration;
 using FabTwin.Contracts;
 using FabTwin.Contracts.Gate2;
+using FabTwin.Equipment;
 using FabTwin.Material;
 
 namespace FabTwin.Cli;
@@ -41,9 +42,15 @@ internal static partial class Gate2ScenarioRunner
             ? CanonicalJson.Deserialize<McsState>(orders) : McsState.Empty;
         var waits = fleet is null ? null : FleetReadiness.Analyze(fleet, material, checkpoint.Pending);
         var lots = mes?.Lots ?? [];
+        bool equipmentRecovery = checkpoint.State.Values
+            .Where(pair => pair.Key.StartsWith("equipment/", StringComparison.Ordinal))
+            .Select(pair => CanonicalJson.Deserialize<EquipmentState>(pair.Value))
+            .Any(tool => tool.Chambers.Any(chamber => chamber.Work?.IsPaused == true) ||
+                tool.Robots.Any(robot => robot.Transfer?.IsPaused == true) ||
+                tool.LoadPorts.Any(port => port.Recovery == PortRecovery.Required));
         bool productionUnfinished = lots.Any(lot => lot.Status is not (LotState.Completed or LotState.Cancelled or LotState.Failed));
         string status = mes is null || result.Diagnostics.RejectedInitializationCommands > 0 ? "fatalError"
-            : mcs.Orders.Any(order => order.Status == TransportOrderStatus.RecoveryRequired) ||
+            : equipmentRecovery || mcs.Orders.Any(order => order.Status == TransportOrderStatus.RecoveryRequired) ||
                 fleet?.Executions.Any(execution => execution.Phase == FleetPhase.RecoveryRequired) == true ? "recoveryRequired"
             : waits is { HasClosedCycle: true } ? "deadlocked"
             : !checkpoint.Pending.IsEmpty ? "stoppedAtHorizon"

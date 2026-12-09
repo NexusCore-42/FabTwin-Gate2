@@ -58,7 +58,9 @@ internal sealed class IntegrationFixture : IDisposable
         return path;
     }
 
-    internal static async Task<ProcessResult> RunAsync(params string[] arguments)
+    internal static Task<ProcessResult> RunAsync(params string[] arguments) => RunAsync(TimeSpan.FromSeconds(45), arguments);
+
+    internal static async Task<ProcessResult> RunAsync(TimeSpan timeLimit, params string[] arguments)
     {
         var targetDirectory = new DirectoryInfo(AppContext.BaseDirectory);
         var configuration = targetDirectory.Parent?.Name
@@ -89,7 +91,7 @@ internal sealed class IntegrationFixture : IDisposable
             ?? throw new InvalidOperationException("Unable to launch FabTwin.Cli.");
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        using var timeout = new CancellationTokenSource(timeLimit);
         try
         {
             await process.WaitForExitAsync(timeout.Token);
