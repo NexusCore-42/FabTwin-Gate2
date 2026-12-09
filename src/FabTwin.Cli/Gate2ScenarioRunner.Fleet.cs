@@ -125,15 +125,15 @@ internal static partial class Gate2ScenarioRunner
     private static void WriteReport<T>(string directory, string fileName, T value) =>
         File.WriteAllBytes(Path.Combine(directory, fileName), CanonicalJson.Serialize(value));
 
-    private static string? ReadReportOptions(string journalPath, string[] options)
+    private static string? ReadReportOptions(string journalPath, string[] options, string[]? reportNames = null)
     {
         if (options.Length == 0)
             return null;
         if (options is not ["--report-dir", { Length: > 0 } output])
-            throw new ArgumentException("Gate 3A accepts only the optional --report-dir <path>.");
+            throw new ArgumentException("Only the optional --report-dir <path> is accepted.");
         var directory = Path.GetFullPath(output);
         var journal = Path.GetFullPath(journalPath);
-        foreach (var report in new[] { "simulation-summary.json", "invariants-report.json", "wait-for.json", "performance-baseline.json" })
+        foreach (var report in reportNames ?? ["simulation-summary.json", "invariants-report.json", "wait-for.json", "performance-baseline.json"])
         {
             if (string.Equals(journal, Path.Combine(directory, report), StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("A report file cannot overwrite the simulation journal.");
