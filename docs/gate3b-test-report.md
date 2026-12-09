@@ -35,3 +35,42 @@ Gate 3B.6 全量 223 项通过，耗时 3 分 17 秒。新增十项场景回归�
 单独的 7 项变形和交接联锁定向用例全部通过。外层无序 YAML 行重排后的原始日志逐字节相同。更换未被领域决策消费的随机种子后，状态和检查点相同，带种子清单的日志哈希随配置变化。增加合格机台、增加 OHT、减少空闲 Buffer 容量和延迟投片均重新运行实际流程。另用真实 E87 重新授予访问证明出站会保留原端口实物保管权。
 
 最终构建再次只读回放 Gate 2 历史正常日志，以及已归档的 Gate 3A 综合和死锁日志，三份 StateHash 和 CheckpointHash 均与相应旧证据相同。
+
+额外的生产死锁诊断复用了双车、双节点的真实阻塞拓扑。MES 批次与一张外部运输订单形成闭环等待，CLI 和只读回放均返回 `deadlocked` 与退出码 4，WIP 为 1、完成 Lot 为 0，审计零违例。[场景与诊断](../artifacts/gate3b/diagnostics/)
+
+## 场景结果
+
+| 场景 | 终态 | 已检查事实批次 |
+| --- | --- | ---: |
+| 单批生产 | Completed | 121 |
+| 单批重入 | Completed | 199 |
+| FIFO 竞争 | Completed | 202 |
+| 设备与配方资格 | Completed | 105 |
+| 仓储背压 | Completed | 142 |
+| 单腔故障暂停 | RecoveryRequired | 69 |
+| 重复及过期事件 | Completed | 105 |
+| 同刻到站与设备停机 | WaitingForExternalInput | 36 |
+| 阻塞生产 | Blocked | 10 |
+| 快速六批重入，12 片 | Completed | 10,263 |
+| 完整六批重入，150 片 | Completed | 36,154 |
+
+十一项场景均各自独立运行两次，并做单独只读回放。各场景的 JSONL 字节、在线摘要、StateHash 和 CheckpointHash 一致。完整场景的只读回放从事实重建出 150 片晶圆、1,800 次加工和 72 次访问结算，36,154 个事实批次无违例。[验收清单](../artifacts/gate3b/scenario-verification.json) · [完整不变量](../artifacts/gate3b/invariants-report.json)
+
+完整场景原始 JSONL SHA-256 为 `54875e0605676dd7c014b86cdfb2b5e962b2bd32470f93cef7c9a2262b58c718`。StateHash 为 `55e322d32e7cdec5f7b9d091060796571ef21e9f55ca5380b6123d829a784b30`，CheckpointHash 为 `a6869fa0e7e0e20b8f05c563081e9306bf1a2798c1608e9cbdab1f31faee6dc6`。归档校验脚本按序验证了全部访问和每批 Wafer 成员。首次调用发现 PowerShell 字段大小写与实际 JSON 不符，按实际 camelCase 字段修正后对真实产物复验通过。[验收脚本](../scripts/Verify-Gate3bIntegrated.ps1)
+
+## 完整场景 KPI
+
+| 指标 | 实测 |
+| --- | ---: |
+| 虚拟统计窗 | 0–16,000 µs |
+| 最后一批完成时点 | 4,668 µs |
+| Lot 平均周期 | 3,954.50 µs |
+| 工序访问平均周期 | 329.54 µs |
+| 完成批次晶圆吞吐量 | 33,750,000 片／虚拟小时 |
+| 运输订单平均周期 | 43.67 µs |
+| 交通阻塞累计时间 | 911 µs |
+| 共享控制区等待次数 | 348 |
+| FIFO 平均排队时间 | 65.97 µs |
+| 仿真调度队列峰值 | 23 |
+
+按 16,000 µs 统计窗，九台机台加工利用率处于 2.03% 至 4.69%。这是合成输入和教学时长下的模型指标。首次执行耗时约 31 分 30 秒，独立复跑约 44 分 38 秒，完整只读回放与逐批审计约 30 分 24 秒。复跑和回放时与其他验证进程共享机器。各设备、OHT 和轨段的明细见性能基线。[性能基线](../artifacts/gate3b/performance-baseline.json)

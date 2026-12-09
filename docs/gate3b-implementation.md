@@ -42,8 +42,12 @@ pwsh -File scripts/Verify-Gate3bIntegrated.ps1 -FirstJournal gate3b-a.jsonl -Sec
 
 日志路径需要是新文件。退出码 0 表示完成，4 表示已经报告未完成或异常运行终态，1 表示配置、持久化、初始化或不变量错误。待外部处置、资源阻塞、恢复、死锁和运行到时限均有独立状态。
 
+综合日志随验收交付为 [events.jsonl.zip](../artifacts/gate3b/integrated/events.jsonl.zip)。解压后可用 `gate3b-replay` 直接读取 `events.jsonl`。验收脚本对解压后的原始日志比较 SHA-256。另有可直接查看的 [单批 JSONL](../artifacts/gate3b/single-lot/events.jsonl)。
+
 ## 后续边界
 
 Gate 3B 的中转策略逐站回到明确的存储货位。固定路线和 FIFO 使用已有资源约束。安全 Hold 留下物料与作业证据，已失败作业的返工和批准恢复仍需后续域模型。完整运行中快照续跑与配方生命周期留在 Gate 4B。设备与通信接口仍是行为级仿真。
+
+150 片场景的原始日志为 408,372,818 字节，压缩归档为 68,254,071 字节。设备作业变更事实携带版本化作业账本，构成日志体积的主要部分。大规模历史回放的内存和耗时基线见交付报告。
 
 Gate 4A 的进入条件是本轮验收证据获审查确认。后续生产优化可从 FIFO 基线比较 WIP、CQT、Setup 和 Batch 策略，同时保持当前的运输、加工及结算证据链。

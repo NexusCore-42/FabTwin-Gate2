@@ -57,16 +57,16 @@ foreach ($lot in $first.lots) {
     for ($index = 0; $index -lt $visits.Count; $index++) {
         $visit = $visits[$index]
         if ($visit.index -ne $index -or !$visitIds.Add($visit.id) -or
-            $visit.completion.ProcessedWafers.Count -ne 25 -or $visit.completion.ProcessingRuns.Count -ne 25) {
+            $visit.completion.processedWafers.Count -ne 25 -or $visit.completion.processingRuns.Count -ne 25) {
             throw "Invalid route or processing evidence for $($visit.id)."
         }
 
-        $processed = $visit.completion.ProcessedWafers.value | Sort-Object -CaseSensitive
+        $processed = $visit.completion.processedWafers.value | Sort-Object -CaseSensitive
         if (Compare-Object -ReferenceObject $expectedWafers -DifferenceObject $processed -CaseSensitive) {
             throw "Processed wafers differ from the lot membership for $($visit.id)."
         }
 
-        foreach ($run in $visit.completion.ProcessingRuns) {
+        foreach ($run in $visit.completion.processingRuns) {
             if (!$runIds.Add($run)) { throw "Duplicate processing run $run." }
         }
     }
