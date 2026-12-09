@@ -30,7 +30,7 @@ public sealed partial class EquipmentModule : IE84EquipmentEndpoint
             case E84PortAction.Prepare:
                 if (port.ReservationId is not null || port.Readiness != PortTransferReadiness.Ready ||
                     port.AccessMode != PortAccessMode.Automatic || !equipment.CanAcceptWork ||
-                    (update.Unloading ? occupant?.Id != update.Carrier || !SafeToUnload(equipment, material, view, update.Carrier) : occupant is not null))
+                    !CanTransferCustody())
                     return "The port, device or carrier is not ready for this physical handoff.";
                 updated = port with
                 {
@@ -41,7 +41,7 @@ public sealed partial class EquipmentModule : IE84EquipmentEndpoint
             case E84PortAction.Transfer:
                 if (!matches || port.Readiness != PortTransferReadiness.Busy || port.TransferConfirmed ||
                     !equipment.CanAcceptWork ||
-                    (update.Unloading ? occupant?.Id != update.Carrier || !SafeToUnload(equipment, material, view, update.Carrier) : occupant is not null))
+                    !CanTransferCustody())
                     return "Physical transfer is out of phase or unsafe.";
                 updated = port with { TransferConfirmed = true };
                 break;
@@ -81,6 +81,12 @@ public sealed partial class EquipmentModule : IE84EquipmentEndpoint
                 new EquipmentNotification(messageId, Carrier: WithStagedVersion(observation, view) with { Handoff = CarrierHandoffStatus.Ready }));
         }
         return null;
+
+        bool CanTransferCustody() => update.Unloading
+            ? occupant?.Id == update.Carrier && SafeToUnload(equipment, material, view, update.Carrier) &&
+                (!_productionMode ||
+                    !CurrentVerification(view, equipment.Definition.Id, port.Definition.Id, material, update.Carrier).AccessGranted)
+            : occupant is null;
     }
 
     private static LoadPortState Reset(LoadPortState port) => port with
