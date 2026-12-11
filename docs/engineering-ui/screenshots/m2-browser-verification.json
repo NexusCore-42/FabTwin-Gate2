@@ -1,0 +1,130 @@
+{
+  "stage": "m2",
+  "url": "http://127.0.0.1:4183/#/workspace",
+  "viewports": [
+    {
+      "size": "1440x900",
+      "checks": [
+        "Workspace opens with actual objects and no page overflow",
+        "WebGL viewport renders the committed data scene",
+        "Search and equipment selection update the inspector",
+        "OHT and Lot identities resolve to the same shared inspector",
+        "Favorite filters the object tree and can be removed",
+        "Every module route works and selection persists",
+        "Workspace layout, evidence and split modes are functional",
+        "Side panels collapse and the timeline handle resizes",
+        "Timeline opens a real committed event",
+        "Live play control exposes its unsupported state",
+        "Selecting a scene object updates the engineering inspector",
+        "Scene selection, camera, orbit, pan, zoom and layers respond",
+        "Fullscreen expands the viewport and returns to the engineering layout"
+      ],
+      "screenshots": [
+        {
+          "file": "m2-workspace-1440x900.png",
+          "bytes": 282570,
+          "sha256": "ea6895f183e42ae390a486bc15ab131372ccfd1881ad41be419c4a0c5128abd4"
+        },
+        {
+          "file": "m2-litho-01-1440x900.png",
+          "bytes": 170414,
+          "sha256": "aa471df858ddbc91c463c142de89a533d3446c5baf133cc4929ad6f24a3df218"
+        }
+      ],
+      "scene": {
+        "pixelWidth": 868,
+        "pixelHeight": 447,
+        "webgl2": true,
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "drawCalls": 792,
+        "triangles": 154668
+      },
+      "performance": {
+        "navigationLoadMilliseconds": 75.70000004768372,
+        "workspaceReadyMilliseconds": 2427.100000023842,
+        "resourceCount": 8,
+        "transferredBytes": 399547
+      },
+      "console": [
+        {
+          "severity": "warning",
+          "text": "[.WebGL-0xbcc00626200]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
+        },
+        {
+          "severity": "warning",
+          "text": "[.WebGL-0xbcc00626200]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
+        },
+        {
+          "severity": "warning",
+          "text": "[.WebGL-0xbcc00626200]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
+        },
+        {
+          "severity": "warning",
+          "text": "[.WebGL-0xbcc00626200]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)"
+        }
+      ]
+    },
+    {
+      "size": "1920x1080",
+      "checks": [
+        "Workspace opens with actual objects and no page overflow",
+        "WebGL viewport renders the committed data scene",
+        "Search and equipment selection update the inspector",
+        "OHT and Lot identities resolve to the same shared inspector",
+        "Favorite filters the object tree and can be removed",
+        "Every module route works and selection persists",
+        "Workspace layout, evidence and split modes are functional",
+        "Side panels collapse and the timeline handle resizes",
+        "Timeline opens a real committed event",
+        "Live play control exposes its unsupported state",
+        "Selecting a scene object updates the engineering inspector",
+        "Scene selection, camera, orbit, pan, zoom and layers respond",
+        "Fullscreen expands the viewport and returns to the engineering layout"
+      ],
+      "screenshots": [
+        {
+          "file": "m2-workspace-1920x1080.png",
+          "bytes": 389695,
+          "sha256": "a643886095865dce65d027e9fa8da48c990456e61594ae6fb66963188c46a0ab"
+        },
+        {
+          "file": "m2-litho-01-1920x1080.png",
+          "bytes": 220818,
+          "sha256": "f84f3ffbc7fec4c2073d0bbf76521c06f7f5c0bfa33ac5afd38d9bb14a8fa175"
+        }
+      ],
+      "scene": {
+        "pixelWidth": 1288,
+        "pixelHeight": 627,
+        "webgl2": true,
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "drawCalls": 792,
+        "triangles": 154668
+      },
+      "performance": {
+        "navigationLoadMilliseconds": 68.89999997615814,
+        "workspaceReadyMilliseconds": 2197.5,
+        "resourceCount": 8,
+        "transferredBytes": 399547
+      },
+      "console": [
+        {
+          "severity": "warning",
+          "text": "[.WebGL-0x63dc00626800]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
+        },
+        {
+          "severity": "warning",
+          "text": "[.WebGL-0x63dc00626800]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
+        },
+        {
+          "severity": "warning",
+          "text": "[.WebGL-0x63dc00626800]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
+        },
+        {
+          "severity": "warning",
+          "text": "[.WebGL-0x63dc00626800]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)"
+        }
+      ]
+    }
+  ]
+}
