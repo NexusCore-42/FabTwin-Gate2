@@ -41,7 +41,7 @@ for (const { width, height } of viewports) {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
         document.documentElement.scrollHeight <= innerHeight), 'The application should scroll inside its panels.')
       assert.match(await page.evaluate(() => document.body.innerText), /FabTwin\s+Digital Twin Studio/i)
-      assert.ok(await page.evaluate(selector => !!document.querySelector(selector), viewport))
+      await page.waitFor(selector => !!document.querySelector(selector), viewport)
     })
     if (stage === 'm2') {
       await step(workspace, 'WebGL viewport renders the committed data scene', async () => {
