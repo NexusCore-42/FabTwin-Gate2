@@ -1,0 +1,62 @@
+{
+  "stage": "m1",
+  "url": "http://127.0.0.1:4183/#/workspace",
+  "viewports": [
+    {
+      "size": "1440x900",
+      "checks": [
+        "Workspace opens with actual objects and no page overflow",
+        "Search and equipment selection update the inspector",
+        "OHT and Lot identities resolve to the same shared inspector",
+        "Favorite filters the object tree and can be removed",
+        "Every module route works and selection persists",
+        "Workspace layout, evidence and split modes are functional",
+        "Side panels collapse and the timeline handle resizes",
+        "Timeline opens a real committed event",
+        "Live play control exposes its unsupported state"
+      ],
+      "screenshots": [
+        {
+          "file": "m1-workspace-1440x900.png",
+          "bytes": 138313,
+          "sha256": "865f060e6bd91c14505d13b6d9396aaee63e6f4a4baadc0fafc970d7fbcca0bd"
+        }
+      ],
+      "performance": {
+        "navigationLoadMilliseconds": 71.80000001192093,
+        "workspaceReadyMilliseconds": 239.40000000596046,
+        "resourceCount": 6,
+        "transferredBytes": 250106
+      },
+      "console": []
+    },
+    {
+      "size": "1920x1080",
+      "checks": [
+        "Workspace opens with actual objects and no page overflow",
+        "Search and equipment selection update the inspector",
+        "OHT and Lot identities resolve to the same shared inspector",
+        "Favorite filters the object tree and can be removed",
+        "Every module route works and selection persists",
+        "Workspace layout, evidence and split modes are functional",
+        "Side panels collapse and the timeline handle resizes",
+        "Timeline opens a real committed event",
+        "Live play control exposes its unsupported state"
+      ],
+      "screenshots": [
+        {
+          "file": "m1-workspace-1920x1080.png",
+          "bytes": 160402,
+          "sha256": "4b31b8ee7dfeb00d20611f15be8edd46aa9611566cdaba567665b53e8f08bcd6"
+        }
+      ],
+      "performance": {
+        "navigationLoadMilliseconds": 74.2000000178814,
+        "workspaceReadyMilliseconds": 282.09999999403954,
+        "resourceCount": 6,
+        "transferredBytes": 250106
+      },
+      "console": []
+    }
+  ]
+}
