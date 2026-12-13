@@ -54,7 +54,23 @@ internal sealed class Gate3aAudit
         _factBatchCount++;
         var issues = new List<string>();
         foreach (var fact in record.Facts)
+        {
             AuditFact(fact, issues);
+            if (fact.Type != MaterialModule.AdmissionFact) continue;
+            var receipt = CanonicalJson.Deserialize<ExternalAdmission>(fact.Payload);
+            if (_initialMaterial is null || record.Trigger?.Command is not { Type: MaterialModule.AdmitCommand } input ||
+                input.CommandId != receipt.AdmissionId || input.Source != "studio/" + receipt.Operator ||
+                CanonicalJson.Hash(input.Payload) != CanonicalJson.Hash(fact.Payload) ||
+                record.Facts.Length != 1 || _material.FindCarrier(receipt.Carrier.Id) != null ||
+                receipt.Wafers.Any(w => _material.FindWafer(w.Id) != null))
+                issues.Add("INV-C09 external admission lacks unique matching input evidence.");
+            else
+                _initialMaterial = _initialMaterial with
+                {
+                    Carriers = _initialMaterial.Carriers.Add(receipt.Carrier),
+                    Wafers = _initialMaterial.Wafers.AddRange(receipt.Wafers)
+                };
+        }
         if (state.Get(MaterialModule.StateKey) is { } ledger)
         {
             _material = CanonicalJson.Deserialize<MaterialState>(ledger);

@@ -78,7 +78,7 @@ public sealed partial class MesModule
                     TransportHistory = RecordDelivery(visit, delivery) });
                 break;
             case VisitAction.Hold:
-                HoldProduction(draft, lot, visit, proposed.Reason!);
+                HoldProduction(draft, lot, visit, proposed.Reason!, view, ledger);
                 break;
             default:
                 AdvanceEquipment(state, lot, visit, proposed.Action, timing, ledger, orders, view, draft);
@@ -118,9 +118,12 @@ public sealed partial class MesModule
         return visit.TransportHistory.Replace(link, link with { ExecutionId = order.ExecutionId, OrderVersion = order.Version });
     }
 
-    private static void HoldProduction(ITransitionDraft draft, ProductionLot lot, OperationVisit visit, string reason)
+    private void HoldProduction(ITransitionDraft draft, ProductionLot lot, OperationVisit visit, string reason,
+        IReadView view, MaterialState ledger)
     {
         ChangeVisit(draft, visit with { Status = VisitState.Held, Reason = reason });
         Change(draft, ProductionHeldFact, lot with { Status = LotState.Held, BeforeHold = null, Reason = reason });
+        if (visit.Equipment is not null)
+            OpenRecovery(draft, lot, visit, reason, view, ledger);
     }
 }

@@ -7,11 +7,18 @@ namespace FabTwin.Amhs;
 public sealed record FleetWaitCycle(ImmutableArray<string> Vehicles, bool Closed, ImmutableArray<string> Orders);
 public sealed record FleetWaitReport(ImmutableArray<FleetTrafficWait> Traffic, ImmutableArray<FleetStorageWait> Storage,
     ImmutableArray<string> WaitingOrders, ImmutableArray<FleetWaitCycle> Cycles, bool HasClosedCycle,
-    bool HasReleaseScheduled, bool WaitingForExternalInput);
+    bool HasReleaseScheduled, bool WaitingForExternalInput)
+{
+    public ImmutableArray<ResourceDelay> Delays { get; init; } = [];
+}
+
+public sealed record ResourceDelay(string OrderId, string Resource, ImmutableArray<string> Owners, string Reason,
+    SimTime LastProgress, long WaitingMicroseconds, long? ExpectedReleaseMicroseconds, bool StarvationWarning);
 
 public static class FleetReadiness
 {
-    public static FleetWaitReport Analyze(FleetState state, MaterialState material, IReadOnlyCollection<ScheduledCommand> future)
+    public static FleetWaitReport Analyze(FleetState state, MaterialState material, IReadOnlyCollection<ScheduledCommand> future,
+        SimTime? now = null, long starvationMicroseconds = 1000)
     {
         var traffic = FleetModule.TrafficWaits(state);
         var storage = FleetModule.StorageWaits(state, material);
@@ -38,8 +45,9 @@ public static class FleetReadiness
             cycles.Add(new([], closed, members));
         }
 
-        var releases = future.Select(command => FleetModule.FindPendingRelease(state, material, command))
-            .OfType<FleetModule.PendingRelease>().ToArray();
+        var pending = future.Select(command => (Time: command.Key.Time.Microseconds,
+            Release: FleetModule.FindPendingRelease(state, material, command))).Where(item => item.Release != null).ToArray();
+        var releases = pending.Select(item => item.Release!).ToArray();
         bool releaseScheduled = releases.Length > 0 && (traffic.IsEmpty && storage.IsEmpty ||
             traffic.Any(wait => wait.Blockers.Any(blocker => releases.Any(release => release.Frees(blocker)))) ||
             storage.Any(wait => releases.Any(release => release.Slot == wait.Slot)));
@@ -48,7 +56,27 @@ public static class FleetReadiness
             cycle.Vehicles.IsEmpty && cycle.Orders.Any(order => release.Slot == slotWaits[order].Slot)));
         bool externalInput = !closedCycle && !releaseScheduled && (storage.Any(item => item.Reason is "source-unavailable" or "destination-unavailable") ||
             !waitingOrders.IsEmpty && state.Vehicles.All(vehicle => vehicle.Health != FleetHealth.Available));
-        return new(traffic, storage, waitingOrders, cycles.ToImmutable(), closedCycle, releaseScheduled, externalInput);
+        var delays = ImmutableArray.CreateBuilder<ResourceDelay>();
+        if (now is { } instant)
+        {
+            foreach (var wait in traffic)
+                foreach (var blocker in wait.Blockers)
+                    Add(wait.OrderId, blocker.ResourceId, blocker.Owners, blocker.Kind, wait.Since, release => release.Frees(blocker));
+            foreach (var wait in storage)
+                Add(wait.OrderId, $"{wait.Slot.Owner}/{wait.Slot.Slot}",
+                    [.. wait.Occupants.Select(item => item.Value), .. wait.BlockingOrders],
+                    wait.Reason, wait.Since, release => release.Slot == wait.Slot);
+
+            void Add(string orderId, string resource, ImmutableArray<string> owners, string reason, SimTime since,
+                Func<FleetModule.PendingRelease, bool> frees)
+            {
+                var duration = instant.Microseconds - since.Microseconds;
+                var due = pending.Where(item => frees(item.Release!)).Min(item => (long?)item.Time);
+                delays.Add(new(orderId, resource, owners, reason, since, duration, due, duration >= starvationMicroseconds));
+            }
+        }
+        return new(traffic, storage, waitingOrders, cycles.ToImmutable(), closedCycle, releaseScheduled, externalInput)
+            { Delays = delays.ToImmutable() };
     }
 
     private static IEnumerable<ImmutableArray<string>> FindCycles(Dictionary<string, string[]> adjacency)

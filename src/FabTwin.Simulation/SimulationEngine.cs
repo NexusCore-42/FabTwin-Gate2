@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics;
 using FabTwin.Contracts;
 
 namespace FabTwin.Simulation;
@@ -54,6 +55,10 @@ public sealed class SimulationEngine : ISimulationRunner, ICommandIngress, ISimC
     public SimTime Now => _kernel.Metadata.Now;
     public IEventBus Events => _events;
     public bool IsFaulted => _faulted;
+    public TimeSpan DispatchElapsed { get; private set; }
+    public TimeSpan ReductionElapsed { get; private set; }
+    public long ExecutedEvents { get; private set; }
+    public int PeakPending { get; private set; }
 
     public SimulationCheckpoint GetCheckpoint()
     {
@@ -103,13 +108,23 @@ public sealed class SimulationEngine : ISimulationRunner, ICommandIngress, ISimC
         }
     }
 
-    public CommitRecord? RunNext()
+    public CommitRecord? RunNext() => RunNextThrough(null);
+
+    // A pause between events must not create a synthetic Clock commit.
+    public CommitRecord? RunNextThrough(SimTime? horizon) => RunBoundary(horizon, false);
+
+    // Dispatch is itself a journal commit. A commit debugger can stop before its execution.
+    public CommitRecord? RunBoundary(SimTime? horizon, bool singleCommit)
     {
         EnterWriter();
         try
         {
-            var next = FindNext();
-            return next is null ? null : Execute(next);
+            if (horizon is { } limit && limit < Now)
+                throw new ArgumentOutOfRangeException(nameof(horizon));
+            var next = FindNext(out var dispatch);
+            if (singleCommit && dispatch is not null)
+                return dispatch;
+            return next is null || horizon is { } end && next.Key.Time > end ? null : Execute(next);
         }
         catch (Exception)
         {
@@ -151,8 +166,11 @@ public sealed class SimulationEngine : ISimulationRunner, ICommandIngress, ISimC
         }
     }
 
-    private ScheduledCommand? FindNext()
+    private ScheduledCommand? FindNext() => FindNext(out _);
+
+    private ScheduledCommand? FindNext(out CommitRecord? dispatch)
     {
+        dispatch = null;
         var next = _kernel.Peek();
         var current = _kernel.Metadata;
         if (_dispatchPlanners.IsEmpty || next?.Key.Time == Now || current.LastExecuted?.Time != Now)
@@ -161,7 +179,9 @@ public sealed class SimulationEngine : ISimulationRunner, ICommandIngress, ISimC
         var view = new ReadView(Now, current.StateVersion, current.State);
         foreach (var planner in _dispatchPlanners)
         {
+            var start = Stopwatch.GetTimestamp();
             var command = planner.Propose(view);
+            DispatchElapsed += Stopwatch.GetElapsedTime(start);
             if (command is null)
                 continue;
 
@@ -172,11 +192,12 @@ public sealed class SimulationEngine : ISimulationRunner, ICommandIngress, ISimC
             string parentId = FormattableString.Invariant($"event:{current.LastExecuted.Value.Sequence}");
             var proposal = command with { CausationId = parentId, Payload = command.Payload.Clone() };
             var scheduled = CreateScheduled(proposal, Now, current.LastExecuted, current.NextSequence, [parentId]);
-            Commit(NewRecord(CommitKind.Dispatch, CommitOutcome.Applied, Now) with
+            dispatch = NewRecord(CommitKind.Dispatch, CommitOutcome.Applied, Now) with
             {
                 Added = [scheduled],
                 NextSequence = checked(current.NextSequence + 1)
-            });
+            };
+            Commit(dispatch);
             return scheduled;
         }
 
@@ -261,7 +282,9 @@ public sealed class SimulationEngine : ISimulationRunner, ICommandIngress, ISimC
 
     private void Commit(CommitRecord record)
     {
+        var start = Stopwatch.GetTimestamp();
         var prepared = _kernel.Prepare(record, _reducer);
+        ReductionElapsed += Stopwatch.GetElapsedTime(start);
         try
         {
             var position = _journal.Append(record);
@@ -269,6 +292,9 @@ public sealed class SimulationEngine : ISimulationRunner, ICommandIngress, ISimC
                 throw new InvalidDataException("The journal did not acknowledge the expected commit.");
             lock (_snapshotLock)
                 _kernel.Apply(record, prepared);
+            PeakPending = Math.Max(PeakPending, _kernel.PendingCount);
+            if (record.Kind == CommitKind.Execution)
+                ExecutedEvents++;
         }
         catch (Exception)
         {

@@ -11,12 +11,43 @@ using FabTwin.Material;
 
 namespace FabTwin.Cli;
 
-internal sealed class Gate3bAudit
+public static class ProductionLiveness
+{
+    public static IEnumerable<string> Stalls(MesState mes, FleetWaitReport? waits = null)
+    {
+        foreach (var item in mes.RecoveryCases ?? [])
+            if (item.Status == CaseStatus.Verifying)
+                yield return $"INV-R18 no remaining response or timer for {item.QueryId}";
+        foreach (var lot in mes.Lots)
+        {
+            if (lot.Status is LotState.Completed or LotState.Cancelled or LotState.Failed ||
+                lot.Status == LotState.Held && !string.IsNullOrWhiteSpace(lot.Reason)) continue;
+            var visit = mes.Visits.SingleOrDefault(v => v.Id == lot.CurrentVisitId);
+            if (visit is { Status: VisitState.Ready } && mes.Waits.Any(w => w.VisitId == visit.Id && w.Rejection != null))
+                continue;
+            var order = visit?.Status switch
+            {
+                VisitState.AwaitingInbound => visit.InboundOrderId,
+                VisitState.AwaitingOutbound => visit.OutboundOrderId,
+                _ => null
+            };
+            if (order != null && waits != null && (waits.WaitingOrders.Contains(order) ||
+                waits.Traffic.Any(t => t.OrderId == order) || waits.Storage.Any(s => s.OrderId == order))) continue;
+            yield return $"INV-R16 INV-R22 {lot.Definition.Id} {visit?.Status} has no progress path" +
+                (visit?.HostRequestId != null ? $" INV-R18 missing evidence for {visit.HostRequestId}" : "");
+        }
+    }
+}
+
+public sealed class Gate3bAudit
 {
     private readonly Gate3aAudit _logistics = new();
     private readonly Dictionary<EquipmentId, EquipmentState> _equipment = [];
     private readonly Dictionary<EquipmentId, EquipmentJobs> _jobs = [];
     private readonly Dictionary<string, HostTransaction> _transactions = new(StringComparer.Ordinal);
+    private readonly Dictionary<(EquipmentId, string), JobObservation> _reportedJobs = [];
+    private readonly HashSet<string> _reconciled = new(StringComparer.Ordinal);
+    private readonly Dictionary<(EquipmentId, LoadPortId), (string Request, long Generation)> _carrierEffects = [];
     private readonly Dictionary<string, ProcessingRun> _runs = new(StringComparer.Ordinal);
     private readonly HashSet<(string Visit, WaferId Wafer)> _processed = [];
     private readonly HashSet<string> _settled = new(StringComparer.Ordinal);
@@ -29,11 +60,38 @@ internal sealed class Gate3bAudit
     private SimTime _lastTime;
     private long _checkedBatches;
 
-    public bool Passed => _logistics.Passed && _violations.Count == 0;
+    private readonly List<string> _terminalIssues = [];
+    public bool Passed => _logistics.Passed && _violations.Count == 0 && _terminalIssues.Count == 0;
+
+    public bool CheckTerminal(bool drained, bool recovery, FleetWaitReport? waits)
+    {
+        if (_mes is null) return false;
+        foreach (var pair in _jobs)
+            foreach (var job in pair.Value.ControlJobs.Where(j => j.Status is ControlJobStatus.Running or ControlJobStatus.Queued))
+                if (!_mes.Visits.Any(v => v.ControlJobId == job.Id && v.Equipment == pair.Key &&
+                    v.Status is not (VisitState.Completed or VisitState.Cancelled or VisitState.Failed)))
+                    _terminalIssues.Add($"INV-R20 orphan job {job.Id}");
+        foreach (var reservation in _material.CarrierReservations)
+            if (reservation.Stamp is { } stamp && !_orders.Orders.Any(o => !o.IsTerminal &&
+                o.OrderId == stamp.OrderId && o.ExecutionId == stamp.ExecutionId))
+                _terminalIssues.Add($"INV-R21 orphan reservation {reservation.ReservationId}");
+        foreach (var item in _mes.RecoveryCases ?? [])
+            if (item.Status != CaseStatus.Closed && (!_mes.Visits.Any(v => v.Id == item.VisitId &&
+                v.LotId == item.LotId && v.Status == VisitState.Held) || string.IsNullOrWhiteSpace(item.AllowedAction)))
+                _terminalIssues.Add($"INV-R17 unowned case {item.Id}");
+        foreach (var visit in _mes.Visits.Where(v => v.Status == VisitState.Held))
+            if (_mes.RecoveryCases?.Count(c => c.VisitId == visit.Id && c.Status != CaseStatus.Closed) != 1)
+                _terminalIssues.Add($"INV-C06 production hold requires one case {visit.Id}");
+        if (!drained || recovery || _terminalIssues.Count != 0) return false;
+        _terminalIssues.AddRange(ProductionLiveness.Stalls(_mes, waits));
+        return _terminalIssues.Count != 0;
+    }
+
 
     public object InvariantReport => new
     {
         passed = Passed,
+        terminalIssues = _terminalIssues,
         checkedFactBatches = _checkedBatches,
         observedSettlements = _settled.Count,
         observedProcessingStarts = _runs.Count,
@@ -86,8 +144,14 @@ internal sealed class Gate3bAudit
         RefreshState(record, state);
         foreach (var fact in record.Facts)
         {
+            if (fact.Type == "DeviceCarrierVerificationChanged" && record.Trigger?.Command.Type == "eap.deliver")
+            {
+                var request = CanonicalJson.Deserialize<EquipmentRequest>(record.Trigger.Command.Payload);
+                var port = CanonicalJson.Deserialize<LoadPortId>(fact.Payload.GetProperty("port"));
+                _carrierEffects[(request.Equipment, port)] = (request.RequestId, fact.Payload.GetProperty("carrierVersion").GetInt64());
+            }
             if (fact.Module == "eap")
-                ObserveHost(fact);
+                ObserveHost(fact, issues);
             if (fact.Module == "equipment")
                 CheckProcessRun(fact, issues);
             if (fact.Module == "mes")
@@ -133,12 +197,59 @@ internal sealed class Gate3bAudit
         _equipment.Keys.Any(id => !Nullable.Equals(before.Get(EquipmentState.Key(id)), after.Get(EquipmentState.Key(id))) ||
             !Nullable.Equals(before.Get(EquipmentJobs.Key(id)), after.Get(EquipmentJobs.Key(id))));
 
-    private void ObserveHost(Fact fact)
+    private void ObserveHost(Fact fact, List<string> issues)
     {
+        if (fact.Type == "HostJobReconciliation")
+        {
+            var recovery = CanonicalJson.Deserialize<Reconciliation>(fact.Payload);
+            if (recovery.Decision != RecoveryDecision.Reconciled)
+                return;
+            if (!_transactions.TryGetValue(recovery.QueryId, out var query) ||
+                query.State != HostRequestState.Accepted || query.Request.Equipment != recovery.Equipment ||
+                query.Response?.Observation is not { } answer || answer.MessageId != recovery.QueryId ||
+                recovery.Purpose == ReconciliationPurpose.ConfirmJobCompletion &&
+                    (answer.Job?.Status != ControlJobStatus.Completed || answer.Job.Version != recovery.EvidenceVersion ||
+                     answer.Job.ProcessJobs.Any(p => p.Status != ProcessJobStatus.Completed)) ||
+                !_transactions.TryGetValue(recovery.OriginalId, out var original) ||
+                original.Request.Equipment != recovery.Equipment ||
+                (original.Request.Service switch
+                {
+                    EquipmentServices.CreateProcessJob => answer.ProcessJob?.CreatedBy != recovery.OriginalId ||
+                        answer.ProcessJob.JobId != recovery.JobId,
+                    EquipmentServices.CreateControlJob => answer.Job?.Source?.CreatedBy != recovery.OriginalId ||
+                        answer.Job.JobId != recovery.JobId,
+                    EquipmentServices.StartControlJob => answer.Job?.Source?.StartedBy != recovery.OriginalId ||
+                        answer.Job.JobId != recovery.JobId,
+                    _ => true
+                }))
+                issues.Add($"INV-R19 Reconciliation '{recovery.QueryId}' lacks a matching equipment query.");
+            else if (original.State == HostRequestState.TimedOut && recovery.QueryId == "reconcile/" + recovery.OriginalId)
+                _reconciled.Add(recovery.OriginalId);
+            return;
+        }
+        if (fact.Type == "HostReportReceived")
+            ObserveJob(CanonicalJson.Deserialize<EquipmentNotification>(fact.Payload).Job);
         if (fact.Type is not ("HostRequestSent" or "HostResponseReceived" or "HostRequestTimedOut"))
             return;
         var transaction = CanonicalJson.Deserialize<HostTransaction>(fact.Payload);
         _transactions[transaction.Request.RequestId] = transaction;
+        if (transaction.State == HostRequestState.Accepted)
+            ObserveJob(transaction.Response?.Observation?.Job);
+
+        void ObserveJob(JobObservation? job)
+        {
+            if (job?.Source is null)
+                return;
+            var key = (job.Equipment, job.JobId);
+            if (_reportedJobs.TryGetValue(key, out var previous) && previous.Version >= job.Version)
+                return;
+            _reportedJobs[key] = job;
+            if (job.Source.ObservedAt > fact.OccurredAt ||
+                !_jobs.TryGetValue(job.Equipment, out var ledger) || ledger.Revision < job.Version ||
+                !ledger.ControlJobs.Any(j => j.Id == job.JobId && j.Carrier == job.Carrier &&
+                    j.CreatedBy == job.Source.CreatedBy && (job.Source.StartedBy is null || j.StartedBy == job.Source.StartedBy)))
+                issues.Add($"Host observed job '{job.JobId}' without a matching device source.");
+        }
     }
 
     private void CheckProcessRun(Fact fact, List<string> issues)
@@ -204,6 +315,56 @@ internal sealed class Gate3bAudit
 
     private void CheckMesFact(CommitRecord record, Fact fact, MesState? before, List<string> issues)
     {
+        if (fact.Type == "RecoveryCaseClosed")
+        {
+            var closed = CanonicalJson.Deserialize<RecoveryCase>(fact.Payload);
+            if (closed.AllowedAction == "ControlledTermination")
+            {
+                if (!_jobs.TryGetValue(closed.EquipmentId, out var ledger) ||
+                    !ledger.ControlJobs.Any(c => c.Id == closed.ControlJobId && c.Status is ControlJobStatus.Aborted or ControlJobStatus.Failed) ||
+                    closed.Inspection is not { } inspection || !SameWafers(inspection.Select(w => w.Wafer), closed.WaferIds) ||
+                    inspection.Any(w => _material.FindWafer(w.Wafer) is not { } wafer || wafer.Location != w.ConfirmedLocation ||
+                        wafer.Version != w.Version || _processed.Contains((closed.VisitId, w.Wafer)) != (w.Outcome == WaferOutcome.Processed)))
+                    issues.Add($"INV-C06 unsupported controlled termination {closed.Id}");
+                return;
+            }
+            if (closed.AllowedAction == "QueryOriginalCarrier")
+            {
+                var held = before!.Visits.Single(v => v.Id == closed.VisitId);
+                if (closed.OriginalRequestId is not { } original ||
+                    !_transactions.TryGetValue(original, out var requested) || requested.State != HostRequestState.TimedOut ||
+                    closed.QueryId is null || !_transactions.TryGetValue(closed.QueryId, out var check) ||
+                    check.State != HostRequestState.Accepted || check.Request.Service != EquipmentServices.ReadCarrier ||
+                    check.Response?.Observation is not { Carrier: { } port } result || result.MessageId != closed.QueryId ||
+                    port.Port != held.Port || port.Equipment != held.Equipment || port.Carrier != closed.CarrierId ||
+                    port.SourceStateVersion != closed.EvidenceVersion || !port.CarrierVerified ||
+                    port.Handoff != CarrierHandoffStatus.Ready || port.AccessGranted != (closed.InterruptedAt == VisitState.EnablingAccess) ||
+                    closed.InterruptedAt != VisitState.VerifyingIdentity && !port.SlotMapVerified ||
+                    !_carrierEffects.TryGetValue((port.Equipment, port.Port), out var effect) ||
+                    effect.Request != original || effect.Generation != closed.CustodyVersion ||
+                    _material.FindCarrier(closed.CarrierId)?.Version != closed.CustodyVersion ||
+                    _material.ReadSlotMap(closed.CarrierId) is not { } physical || port.SlotMap is not { } readback ||
+                    !physical.Occupied.SequenceEqual(readback.Occupied) ||
+                    !SameWafers(physical.Occupied.Select(s => s.Wafer), closed.WaferIds))
+                    issues.Add($"INV-C07 unconfirmed carrier disposition {closed.Id}");
+                else
+                    _reconciled.Add(original);
+                return;
+            }
+            if (closed.QueryId is null || !_transactions.TryGetValue(closed.QueryId, out var tx) ||
+                tx.State != HostRequestState.Accepted || tx.Request.Service != EquipmentServices.ReadControlJob ||
+                tx.Request.Equipment != closed.EquipmentId || tx.Response?.Observation is not { } receipt ||
+                receipt.MessageId != closed.QueryId || receipt.Job is not { Status: ControlJobStatus.Completed } job ||
+                job.JobId != closed.ControlJobId || job.Carrier != closed.CarrierId ||
+                job.Source?.StartedBy != closed.OriginalRequestId || job.Version != closed.EvidenceVersion ||
+                !job.ProcessJobs.Any(p => p.JobId == closed.ProcessJobId && p.Status == ProcessJobStatus.Completed &&
+                    SameWafers(p.Processed, closed.WaferIds) && p.ProcessingRuns is { } runs &&
+                    runs.Length == closed.WaferIds.Length && runs.Distinct(StringComparer.Ordinal).Count() == runs.Length &&
+                    runs.All(id => _runs.TryGetValue(id, out var run) && run.VisitId == closed.VisitId && run.CompletedAt != null)) ||
+                _material.ReadSlotMap(closed.CarrierId) is not { } slots ||
+                !SameWafers(closed.WaferIds, [.. slots.Occupied.Select(s => s.Wafer)]))
+                issues.Add($"INV-R19 missing recovery proof for {closed.Id}");
+        }
         if (fact.Type is MesModule.DispatchDecisionFact or MesModule.DispatchWaitingFact)
             ObserveDispatch(fact, before, issues);
         if (fact.Type is not (MesModule.VisitCreatedFact or MesModule.VisitChangedFact or MesModule.VisitCompletedFact))
@@ -246,6 +407,14 @@ internal sealed class Gate3bAudit
     {
         if (visit.Status is VisitState.Held or VisitState.Failed || prior?.HostRequestId is not { } requestId)
             return;
+        if (prior.Status == VisitState.Processing && lot.Manifest is not null &&
+            (visit.Equipment is not { } tool || visit.ControlJobId is not { } control ||
+             !_reportedJobs.TryGetValue((tool, control), out var job) || job.Status != ControlJobStatus.Completed ||
+             job.Carrier != lot.Definition.Carrier || job.Source?.StartedBy != requestId ||
+             !job.ProcessJobs.Any(p => p.JobId == visit.ProcessJobId && p.Status == ProcessJobStatus.Completed &&
+                SameWafers(p.Processed, lot.Definition.Wafers) && p.ProcessingRuns is { } runs &&
+                runs.Length == p.Processed.Length && runs.All(id => _runs.GetValueOrDefault(id)?.VisitId == visit.Id))))
+            issues.Add($"Visit '{visit.Id}' advanced without confirmed Host completion evidence.");
         var expected = prior.Status switch
         {
             VisitState.VerifyingIdentity => EquipmentServices.VerifyCarrier,
@@ -257,6 +426,9 @@ internal sealed class Gate3bAudit
             _ => null
         };
         if (expected is null)
+            return;
+        if (_reconciled.Contains(requestId) && _transactions.TryGetValue(requestId, out var resolved) &&
+            resolved.Request.Service == expected && resolved.Request.Equipment == visit.Equipment)
             return;
         if (!_transactions.TryGetValue(requestId, out var transaction) || transaction.State != HostRequestState.Accepted ||
             transaction.Request.Service != expected || transaction.Request.Equipment != visit.Equipment ||

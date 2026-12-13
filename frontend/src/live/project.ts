@@ -1,0 +1,157 @@
+import type { ReplayKey, StudioLocation, StudioObject, StudioTopology } from "../adapters/contracts"
+import type { ReplayFrame } from "../app/replay"
+
+type Identifier = { value:string }
+type Duration = { microseconds:number }
+export type Scenario = { id:string; name:string; description:string }
+export type Meta = {
+  id:string; runId:string; scenarioId:string; status:string; business:string; revision:number
+  commitSequence:number; stateVersion:number; virtualTime:number; pendingCount:number
+  speed:number; actualSpeed:number; unitsPerSecond:number;accelerated:boolean; realTime:boolean; checkpoint:boolean; horizon:number; error?:string
+}
+export type LiveEvent = {
+  commitSequence:number; factIndex:number; virtualTime:number; type:string; subject:string
+  payload:Record<string, unknown>; correlationId?:string; causationId?:string; module?:string
+}
+export type Route = { id:string; revision:number; products:string[]; operations:{id:string;equipmentGroup:string;recipeId:string}[] }
+export type Frame = Meta & {
+  auditPassed:boolean; metrics:unknown; stateHash?:string
+  events:LiveEvent[]; state:Record<string,unknown>
+  delta?:boolean;previousVersion?:number
+  options:{routes:Route[];carriers:{id:string;owner:string;slot:number;wafers:string[]}[];destinations:StudioLocation[];stock?:StudioLocation[]}
+}
+export type Send = (action:string,payload?:Record<string,unknown>) => Promise<boolean>
+
+type Vehicle = { id:string; health:string; motion:string; executionId?:string; segment?:string;node?:string; version:number
+  permit?:{ enteredAt:Duration;due:Duration;loaded:boolean;orderId:string;zones:string[] } }
+type Fleet = {
+  definition:{nodes:StudioTopology["nodes"];zones:StudioTopology["zones"]
+    segments:{id:string;from:string;to:string;zone?:string;capacity:number;duration:Duration}[]
+    endpoints:{location:StudioLocation;node:string;port?:{equipment:Identifier}}[] }
+  vehicles:Vehicle[];executions:{id:string;phase:string;failure?:string;remainingTravel?:Duration;demand:Demand;vehicleId:string}[]
+  unavailableEndpoints:StudioLocation[]
+}
+type Demand = {orderId:string;carrier:Identifier;source:StudioLocation;destination:StudioLocation;priority:number}
+type Order = {demand:Demand;status:string;version:number;lastProgress?:{reason?:string;phase:string;executionId:string}}
+type Lot = { definition:{id:string;product:string;routeId:string;routeRevision:number;carrier:Identifier;wafers:Identifier[];priority:number}
+  releasedAt?:Duration;finishedAt?:Duration;currentVisitId?:string;reason?:string;status:string;version:number;beforeHold?:string
+  manifest?:{assignments:{wafer:Identifier;slot:number}[]} }
+type Visit = {id:string;lotId:string;index:number;status:string;equipment?:Identifier;port?:Identifier;operationId:string;controlJobId?:string
+  processJobId?:string;inboundOrderId?:string;outboundOrderId?:string;readySince:Duration;startedAt?:Duration;finishedAt?:Duration;reason?:string}
+export type Recovery = {id:string;lotId:string;equipmentId:Identifier;reason:string;status:string;version:number;allowedAction:string;visitId:string;waferIds:Identifier[];controlJobId?:string;queryId?:string
+  carrierId:Identifier;originalRequestId?:string;inspection?:{wafer:Identifier;outcome:string;confirmedLocation?:StudioLocation}[]}
+type Candidate = {visitId:string;lotId:string;equipment?:Identifier;rejection?:string}
+type Mes = {routes:Route[];lots:Lot[];visits:Visit[];tools:{equipment:Identifier;group:string}[];recoveryCases?:Recovery[]
+  decisions:{id:string;at:Duration;selected?:Candidate;candidates:Candidate[]}[];waits:Candidate[]}
+type Material = {id:Identifier;location:StudioLocation;version:number}
+type Ledger = {waferReservations:unknown[];carrierReservations:unknown[];wafers:Material[];carriers:(Material & {capacity:number})[]}
+type Chamber = {definition:{id:Identifier;recipes:{recipeId:string}[]};fault:string;processing:string;currentRecipe?:string;work?:{isPaused:boolean;wafers:Identifier[];due:Duration}}
+type Port = {definition:{id:Identifier};accessMode:string;readiness:string;handoffCarrier?:Identifier;recovery:string;reservationId?:string}
+type Equipment = {definition:{id:Identifier};health:string;processing:string;control:string;maintenance:string
+  robots:{definition:{id:Identifier};transfer?:unknown}[];chambers:Chamber[];loadPorts:Port[];faults:unknown[]}
+type Job = {id:string;carrier:Identifier;status:string;recipeId?:string;processJobs?:string[];controlId?:string;reason?:string}
+type JobBook = {controlJobs:Job[];processJobs:Job[];revision:number}
+type Verification = {carrier?:Identifier;carrierVerified:boolean;slotMapVerified:boolean;accessGranted:boolean}
+type Host = {
+  transactions:{request:{requestId:string;equipment:Identifier;service:string};state:string;response?:{reason?:string}}[]
+  carriers:(Verification & {equipment:Identifier;port:Identifier;observedAt:Duration;handoff:string})[]
+  jobs:{jobId:string;status:string;equipment:Identifier;version:number;source?:{observedAt:Duration}}[]
+  wafers:{wafer:Identifier;location:StudioLocation;observedAt:Duration}[]
+  recoveries?:{purpose:string;decision:string;queryId:string;reason:string;at:Duration}[]
+}
+
+export const locationName = (p?:StudioLocation) => p ? [p.owner,p.position,p.slot].filter(Boolean).join(" / ") : "Unknown"
+export function canSend(meta:Meta, connected:boolean, inspecting:boolean) {
+  return connected && !inspecting && meta.status !== "Archived"
+}
+export function mergeFrame(previous:Frame | undefined, incoming:Frame) {
+  if (!previous || incoming.id !== previous.id || incoming.runId !== previous.runId) {
+    if(incoming.delta) throw new Error("Missing matching session baseline")
+    return incoming
+  }
+  if (incoming.revision < previous.revision) return previous
+  if (incoming.commitSequence < previous.commitSequence) throw new Error("Commit sequence regressed")
+  if (incoming.delta) {
+    if(incoming.previousVersion!==previous.revision)throw new Error("Missing delta base revision")
+    incoming={...incoming,state:{...previous.state,...incoming.state},delta:false}
+  }
+  // The server's event strip is bounded. Preserve every distinct received coordinate, without reordering.
+  const previousEvents = previous.events
+  const last = previousEvents.at(-1)
+  if (!last) return incoming
+  const extra = incoming.events.filter(e => e.commitSequence > last.commitSequence ||
+    (e.commitSequence === last.commitSequence && e.factIndex > last.factIndex))
+  return { ...incoming, events:[...previousEvents,...extra].slice(-300) }
+}
+export type Projection = ReturnType<typeof project>
+export function project(frame:Frame) {
+  const state = frame.state
+  const fleet = state["amhs/fleet"] as Fleet | undefined
+  const ledger = state["material/ledger"] as Ledger | undefined
+  const mes = state["cim/mes"] as Mes | undefined
+  const host = state["eap/host"] as Host | undefined
+  const orders = (state["cim/mcs"] as {orders:Order[]} | undefined)?.orders ?? []
+  const entries = Object.entries(state)
+  const equipment = entries.filter(([k]) => k.startsWith("equipment/")).map(([,v]) => v as Equipment)
+  const books = Object.fromEntries(entries.filter(([k]) => k.startsWith("device-jobs/")).map(([k,v]) => [k.slice(12),v as JobBook]))
+  const jobs = Object.entries(books).flatMap(([tool,b]) => [...b.controlJobs,...b.processJobs].map(job => ({...job,tool})))
+  const verify = (tool:string,port:string) => state["device-verification/"+tool.length+"/"+tool+"/"+port] as Verification | undefined
+  const carriers = ledger?.carriers ?? [], wafers = ledger?.wafers ?? [], lots = mes?.lots ?? [], visits = mes?.visits ?? []
+  const cases = mes?.recoveryCases ?? [], vehicles = fleet?.vehicles ?? [], endpoints = fleet?.definition.endpoints ?? []
+  const topology:StudioTopology = {
+    nodes:fleet?.definition.nodes ?? [], zones:fleet?.definition.zones ?? [],
+    segments:fleet?.definition.segments.map(s => ({...s,durationMicroseconds:s.duration.microseconds})) ?? [],
+    endpoints:endpoints.map(e => ({...e.location,nodeId:e.node,equipmentId:e.port?.equipment.value})),
+  }
+  const objects:StudioObject[] = []
+  const replay:ReplayFrame = {time:frame.virtualTime,sequence:frame.commitSequence,states:new Map(),occupied:new Map(),processing:new Set()}
+  function add(kind:StudioObject["kind"],id:string,status:string,props:Partial<StudioObject>={},key:Partial<ReplayKey>={}) {
+    objects.push({id,name:id,kind,status,source:"Commit "+frame.commitSequence,domainId:id,fields:{},...props})
+    replay.states.set(id,{at:frame.virtualTime,sequence:frame.commitSequence,factIndex:0,status,...key})
+  }
+  for(const t of equipment) {
+    const id = t.definition.id.value
+    const group = mes?.tools.find(r => r.equipment.value === id)?.group
+    const status = t.health !== "Up" ? t.health : t.chambers.some(c => c.fault !== "Clear") ? "Fault" : t.processing
+    add("equipment",id,status,{group})
+    for (const c of t.chambers) {
+      const name = c.definition.id.value
+      const code = c.fault !== "Clear" ? "Fault" : c.processing
+      add("chamber",id+"/"+name,code,{name,domainId:name,parentId:id})
+      if (code === "Processing") replay.processing.add(id)
+    }
+    for (const r of t.robots) {
+      const name = r.definition.id.value
+      add("robot",id+"/"+name,r.transfer ? "Transferring" : "Idle",{name,domainId:name,parentId:id})
+    }
+    for (const p of t.loadPorts) add("loadPort",p.definition.id.value,p.readiness,{parentId:id})
+  }
+  const stores = new Set<string>()
+  for(const e of topology.endpoints) {
+    if (!["StockerSlot","BufferSlot"].includes(e.kind) || stores.has(e.owner)) continue
+    stores.add(e.owner)
+    const n = carriers.filter(c=>c.location.owner === e.owner).length
+    add(e.kind==="StockerSlot"?"stocker":"buffer",e.owner,n+" / "+topology.endpoints.filter(p=>p.owner===e.owner).length,{nodeId:e.nodeId})
+  }
+  for(const v of vehicles) {
+    const phase = fleet?.executions.find(e=>e.id===v.executionId)
+    const permit = v.permit
+    const due = permit?.due.microseconds
+    const entered = permit?.enteredAt.microseconds
+    const paused = v.health !== "Available" && phase?.remainingTravel != null && due != null && entered != null
+    // Preserve the frozen fraction during a vehicle breakdown, even if unrelated commits advance time.
+    const offset = paused ? frame.virtualTime - (due! - phase!.remainingTravel!.microseconds) : 0
+    add("oht",v.id,v.health !== "Available"? v.health:v.motion,{nodeId:v.node,segmentId:v.segment},{
+      node:v.node,segment:v.segment,health:v.health,entered:entered==null?undefined:entered+offset,
+      due:due==null?undefined:due+offset,execution:v.executionId })
+    const occupied = [v.segment,...(permit?.zones ?? [])]
+    for(const id of new Set(occupied)) if (id) replay.occupied.set(id,[...(replay.occupied.get(id)??[]),v.id])
+  }
+  for(const s of topology.segments) add("track",s.id,(replay.occupied.get(s.id)?.length??0)+" / "+s.capacity)
+  for(const z of topology.zones) add("zone",z.id,(replay.occupied.get(z.id)?.length??0)+" / "+z.capacity)
+  for(const c of carriers) add("carrier",c.id.value,c.location.kind,{location:c.location},{location:c.location})
+  for(const w of wafers) add("wafer",w.id.value,w.location.kind,{location:w.location},{location:w.location})
+  for(const lot of lots) add("lot",lot.definition.id,lot.status,{fields:{Carrier:lot.definition.carrier.value}})
+  for(const order of orders) add("transport",order.demand.orderId,order.status,{parentId:order.demand.carrier.value})
+  return {objects,topology,replay,mes,host,fleet,vehicles,cases,lots,visits,orders,equipment,books,jobs,verify,carriers,wafers,ledger}
+}

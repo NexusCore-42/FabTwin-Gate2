@@ -22,7 +22,14 @@ public sealed record RecipePhase(string Name, SimDuration Duration);
 public sealed record RecipeCapability(string RecipeId, SimDuration SetupDuration, SimDuration ProcessingDuration,
     ImmutableArray<RecipePhase>? Phases = null);
 public sealed record ChamberDefinition(ChamberId Id, int Capacity, ImmutableArray<RecipeCapability> Recipes);
-public sealed record LoadPortDefinition(LoadPortId Id, PortAccessMode AccessMode = PortAccessMode.Automatic);
+public enum ReaderQuality { Good, Failed, Unknown, Stale }
+public sealed record PortSensor(ReaderQuality Quality = ReaderQuality.Good, string? ReportedId = null,
+    ImmutableArray<int>? ReportedSlots = null, bool IdentifyWafers = false);
+public sealed record LoadPortDefinition(LoadPortId Id, PortAccessMode AccessMode = PortAccessMode.Automatic)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PortSensor? Sensor { get; init; }
+}
 public sealed record RobotDefinition(RobotId Id, int EndEffectors, SimDuration TransferDuration);
 public sealed record PositionModuleDefinition(string Id, WaferLocationKind Kind, int Capacity);
 

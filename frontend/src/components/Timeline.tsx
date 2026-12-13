@@ -10,6 +10,8 @@ type TimelineTab = (typeof tabs)[number]["id"];
 type TimelineCategory = Exclude<TimelineTab, "events">;
 
 interface TimelineProps {
+  time: number;
+  onSeek: (time: number) => void;
   data: StudioDataset;
   selectedId?: string;
   event?: StudioEvent;
@@ -19,15 +21,14 @@ interface TimelineProps {
   onEvent: (event: StudioEvent) => void;
 }
 
-export function Timeline({ data, selectedId, event, height, onResize, onSelect, onEvent }: TimelineProps) {
+export function Timeline({ data, selectedId, event, height, onResize, onSelect, onEvent, time, onSeek }: TimelineProps) {
   const [tab, setTab] = useState<TimelineTab>("lot");
   const [wholeRun, setWholeRun] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [onlyRelated, setOnlyRelated] = useState(false);
-  const [marker, setMarker] = useState<number>();
-  const visibleEnd = wholeRun ? data.scenario.timeMicroseconds : data.scenario.lastLotCompletionMicroseconds;
+  const visibleEnd = wholeRun ? data.scenario.timeMicroseconds : data.scenario.lastLotCompletionMicroseconds ?? data.scenario.timeMicroseconds;
   const axisEnd = Math.max(500, Math.ceil(visibleEnd / 500) * 500);
-  const focusTime = event?.timeMicroseconds ?? marker;
+  const focusTime = time;
   const list = onlyRelated && selectedId ? data.events.filter(item => item.objectIds.includes(selectedId)) : data.events;
 
   function resize(event: React.PointerEvent<HTMLDivElement>) {
@@ -73,7 +74,7 @@ export function Timeline({ data, selectedId, event, height, onResize, onSelect, 
           </tr>)}</tbody></table>
         {list.length === 0 && <p className="empty-inline">No related facts in this evidence extract.</p>}
       </div> : <TimelineChart data={data} category={tab} axisEnd={axisEnd} zoom={zoom} focusTime={focusTime}
-        selectedId={selectedId} onSelect={onSelect} onMark={setMarker} />}
+        selectedId={selectedId} onSelect={onSelect} onMark={onSeek} />}
     </div>
     <RunMetrics data={data} />
   </section>;

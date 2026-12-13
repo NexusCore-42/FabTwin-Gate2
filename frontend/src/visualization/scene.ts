@@ -1,10 +1,11 @@
 import {
-  ACESFilmicToneMapping, AmbientLight, Box3, Box3Helper, Color, CubicBezierCurve3, DirectionalLight,
+  ACESFilmicToneMapping, AmbientLight, Box3, Box3Helper, Color, CubicBezierCurve3, DirectionalLight, CylinderGeometry, MeshBasicMaterial,
   Fog, Group, HemisphereLight, Material, MOUSE, Mesh, MeshStandardMaterial, OrthographicCamera,
   PerspectiveCamera, Raycaster, Scene, SRGBColorSpace, Vector2, Vector3, WebGLRenderer, type Object3D,
 } from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import type { StudioDataset, StudioObject } from '../adapters/contracts'
+import { segmentProgress, type ReplayFrame } from '../app/replay'
 import { equipmentPlacement, resolveSchematicId, sceneNodes, type CameraView, type SceneLayer } from './layout'
 import { carrierModel, cleanroom, equipmentModel, loadPortModel, ModelKit, ohtModel, storageModel, storageShelf, type BoxPose } from './models'
 
@@ -15,6 +16,7 @@ const LABEL_HEIGHT: Readonly<Record<string, number>> = { equipment: 2.84, stocke
 const LABEL_KINDS = new Set(['equipment', 'oht', 'stocker', 'buffer'])
 
 export interface FabController {
+  showFrame: (frame: ReplayFrame) => void
   select: (id: string | undefined, reposition?: boolean) => void
   setLayer: (layer: SceneLayer, visible: boolean) => void
   setCamera: (view: CameraView) => void
@@ -31,7 +33,7 @@ interface FabAnchor {
 }
 
 export function bindFabScene(
-  element: HTMLDivElement, data: StudioDataset, labels: Map<string, HTMLButtonElement>, emitSelection: (id: string) => void,
+  element: HTMLDivElement, data: Pick<StudioDataset, 'objects' | 'topology'>, labels: Map<string, HTMLButtonElement>, emitSelection: (id: string) => void,
 ): FabController {
   const renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.8))
@@ -170,6 +172,15 @@ export function bindFabScene(
     model.position.set(placement.center.x, 0, placement.center.z)
     model.rotation.y = placement.heading
     add('equipment', object, model)
+    const components = data.objects.filter(item => item.parentId === object.id && ['robot', 'chamber'].includes(item.kind))
+    for (const [i, component] of components.entries()) {
+      const inset = new Group()
+      const offset = new Vector3((i - (components.length - 1) / 2) * .78, 2.49, .18)
+      inset.position.copy(model.localToWorld(offset))
+      inset.rotation.copy(model.rotation)
+      kit.box(inset, .61, .13, .56, component.kind === 'robot' ? kit.steel : kit.glass, 0, 0, 0, .04)
+      add('equipment', component, inset)
+    }
     const hosts = loadPorts.filter(port => port.parentId === object.id || port.domainId === endpoint?.owner)
     for (const [index, port] of hosts.entries()) {
       const portModel = loadPortModel(kit, port.status)
@@ -222,11 +233,22 @@ export function bindFabScene(
     add('carriers', asset, model)
   }
 
+  const indicators = new Map<string, Mesh[]>()
+  for (const [id,anchor] of anchors) {
+    const lamps:Mesh[] = []
+    anchor.model.traverse(child => {
+      if (child instanceof Mesh && child.material.userData?.statusLamp) lamps.push(child)
+    })
+    if(lamps.length) indicators.set(id,lamps)
+  }
+  const occupiedRail = kit.paint('#2798ed', .27, .25)
   const perspective = new PerspectiveCamera(37, 1, .1, 150)
   const orthographic = new OrthographicCamera(-22, 22, 13, -13, .1, 150)
   let camera: PerspectiveCamera | OrthographicCamera = orthographic
   let cameraView: CameraView = 'isometric'
   let actualSelection: string | undefined
+  let selectionId: string | undefined
+  let currentFrame: ReplayFrame | undefined
   let width = 1, height = 1
   let renderNeeded = true
   let frame = 0
@@ -252,6 +274,10 @@ export function bindFabScene(
   highlighterMaterial.opacity = .7
   selectedBox.renderOrder = 40
   scene.add(selectedBox)
+  const waferIndicator = new Mesh(new CylinderGeometry(.22, .22, .027, 40), new MeshBasicMaterial({color:'#246ae0', depthTest:false}))
+  waferIndicator.visible = false
+  waferIndicator.renderOrder = 41
+  scene.add(waferIndicator)
 
   // Tracks are authored in world position, so use their center rather than their group's origin.
   function labelPoint(anchor: FabAnchor): Vector3 {
@@ -266,7 +292,7 @@ export function bindFabScene(
     const seen: { left: number; right: number; top: number; bottom: number }[] = []
     for (const [id, label] of preferred) {
       const anchor = anchors.get(id)
-      if (!anchor || !layers[anchor.layer].visible || (!LABEL_KINDS.has(anchor.object.kind) && id !== actualSelection)) {
+      if (!anchor || !anchor.model.visible || !layers[anchor.layer].visible || (!LABEL_KINDS.has(anchor.object.kind) && id !== actualSelection)) {
         label.hidden = true
         continue
       }
@@ -323,6 +349,12 @@ export function bindFabScene(
   }
 
   function resolve(id: string | undefined): string | undefined {
+    if (id && objects.get(id)?.kind === "wafer") {
+      const location = currentFrame?.states.get(id)?.location
+      if (!location) return undefined
+      id = location.position ? location.owner + "/" + location.position : location.owner
+      if (!anchors.get(id)?.model.visible) return undefined
+    }
     const visited = new Set<string>()
     while (id && !visited.has(id)) {
       if (anchors.has(id)) return id
@@ -338,9 +370,20 @@ export function bindFabScene(
 
   function repaintSelection() {
     const anchor = selectedAnchor()
-    selectedBox.visible = Boolean(anchor && layers[anchor.layer].visible)
+    selectedBox.visible = Boolean(anchor && anchor.model.visible && layers[anchor.layer].visible)
+    waferIndicator.visible = false
     if (anchor) {
       selectedBox.box.setFromObject(anchor.model).expandByScalar(.035)
+      if (selectionId && objects.get(selectionId)?.kind === "wafer" && selectedBox.visible) {
+        const loc = currentFrame?.states.get(selectionId)?.location
+        if (loc) {
+          waferIndicator.visible = true
+          selectedBox.box.getCenter(waferIndicator.position)
+          waferIndicator.position.y = loc.kind === "CarrierSlot" ?
+            selectedBox.box.min.y + loc.slot * .018 : selectedBox.box.max.y + .02
+          waferIndicator.rotation.copy(anchor.model.rotation)
+        }
+      }
     }
     renderNeeded = true
   }
@@ -371,7 +414,7 @@ export function bindFabScene(
     const rect = renderer.domElement.getBoundingClientRect()
     const mouse = new Vector2((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1)
     raycaster.setFromCamera(mouse, camera)
-    const pickable = [...anchors.values()].filter(anchor => layers[anchor.layer].visible).map(anchor => anchor.model)
+    const pickable = [...anchors.values()].filter(anchor => anchor.model.visible && layers[anchor.layer].visible).map(anchor => anchor.model)
     const match = raycaster.intersectObjects(pickable, true).find(hit => {
       // Control zones are overlays on the same physical line, so the actual rail remains the pick target.
       let part: Object3D | null = hit.object
@@ -404,8 +447,63 @@ export function bindFabScene(
   draw()
 
   return {
+    showFrame(frame) {
+      currentFrame = frame
+      for (const vehicle of vehicles) {
+        const model = anchors.get(vehicle.id)?.model
+        if (!model) continue
+        const key = frame.states.get(vehicle.id)
+        const curve = curves.get(key?.segment ?? '')
+        const node = points.get(key?.node ?? '')
+        model.visible = !!(key && (curve || node))
+        if (!key || !model.visible) continue
+        const fraction = segmentProgress(key, key.health === "Faulted" ? key.at : frame.time)
+        const direction = curve ? curve.getTangentAt(fraction) : tangentAt(key.node!, new Vector3(0, 0, 1))
+        model.position.copy(curve ? curve.getPointAt(fraction) : node!)
+        if (!curve) {
+          const parked = vehicles.filter(v => frame.states.get(v.id)?.node === key.node)
+          model.position.addScaledVector(direction, (parked.indexOf(vehicle) - (parked.length - 1) / 2) * 1.21)
+        }
+        model.position.y = LEVEL - .72
+        model.rotation.y = Math.atan2(direction.x, direction.z)
+      }
+      for (const [id, anchor] of anchors) {
+        const status = frame.states.get(id)?.status
+        for(const lamp of indicators.get(id)??[]) lamp.material=kit.lamp(status)
+        if(anchor.object.kind==='track'){
+          anchor.model.traverse(child=>{
+            if(child instanceof Mesh && (child.material===kit.railCap || child.material===occupiedRail))
+              child.material=frame.occupied.has(id)?occupiedRail:kit.railCap
+          })
+        }
+        if (anchor.object.kind === 'carrier') {
+          const loc = frame.states.get(id)?.location
+          const owner = loc && anchors.get(loc.owner)
+          anchor.model.visible = !!owner?.model.visible
+          if (loc && owner) {
+            const offset = loc.kind === 'Oht' ? new Vector3(0, -.92, 0) : loc.kind === 'LoadPort'
+              ? new Vector3(0, 1.14, .015) : new Vector3(0, storageShelf(loc.slot) + .05, .71)
+            anchor.model.position.copy(owner.model.localToWorld(offset))
+            anchor.model.rotation.y = owner.model.rotation.y
+          }
+        }
+        const label = labels.get(id)
+        if (label) {
+          const active = frame.processing.has(id) || frame.occupied.has(id)
+          label.classList.toggle('replay-active', active)
+          label.classList.toggle('is-faulted', !!status && ['Fault','Faulted','Down','RecoveryRequired'].includes(status))
+          label.dataset.state = status??""
+          label.title = [anchor.object.name, frame.states.get(id)?.status, active && 'Active'].filter(Boolean).join(' · ')
+        }
+      }
+      actualSelection = resolve(selectionId)
+      renderer.domElement.dataset.focusAnchor = actualSelection ?? ""
+      repaintSelection()
+    },
     select(id, reposition) {
+      selectionId = id
       actualSelection = resolve(id)
+      renderer.domElement.dataset.focusAnchor = actualSelection ?? ""
       repaintSelection()
       if (reposition && anchorCanFocus(selectedAnchor())) moveFocus(.53)
     },
@@ -435,6 +533,8 @@ export function bindFabScene(
         }
       })
       geometries.forEach(geometry => geometry.dispose())
+      kit.disposeLamps()
+      occupiedRail.dispose()
       materials.forEach(material => {
         if (material instanceof MeshStandardMaterial) material.map?.dispose()
         material.dispose()

@@ -15,6 +15,7 @@ public sealed class ProjectGraphTests
         Dictionary<string, string[]> allowed = new(StringComparer.Ordinal)
         {
             ["FabTwin.Contracts"] = [],
+            ["FabTwin.Server"] = ["FabTwin.Cli"],
             ["FabTwin.Simulation"] = ["FabTwin.Contracts"],
             ["FabTwin.Persistence"] = ["FabTwin.Contracts"],
             ["FabTwin.Cli"] = ["FabTwin.Contracts", "FabTwin.Persistence", "FabTwin.Simulation", "FabTwin.Equipment", "FabTwin.Material", "FabTwin.Amhs", "FabTwin.Eap", "FabTwin.Cim"],

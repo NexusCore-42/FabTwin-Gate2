@@ -27,9 +27,16 @@ export interface ToolPlacement {
 
 export function sceneNodes(topology: StudioDataset['topology']): Map<string, PlanPoint> {
   const knownLoop = topology.nodes.every(node => node.id in reference)
+  const order:string[]=[]
+  let next=topology.endpoints.find(p=>p.kind==="StockerSlot")?.nodeId??topology.nodes[0]?.id
+  while(next && !order.includes(next)){
+    order.push(next)
+    next=topology.segments.find(s=>s.from===next)?.to??""
+  }
+  const ring=order.length===topology.nodes.length&&topology.segments.length===order.length
   return new Map(topology.nodes.map((node, index) => {
-    const angle = (index / topology.nodes.length) * Math.PI * 2 + Math.PI / 2
-    return [node.id, knownLoop ? reference[node.id] : { x: Math.cos(angle) * 11.5, z: Math.sin(angle) * 7.6 }]
+    const angle = ((ring?order.indexOf(node.id):index) / topology.nodes.length) * Math.PI * 2 + Math.PI / 2
+    return [node.id, knownLoop ? reference[node.id] : { x: Math.cos(angle) * 8.3, z: Math.sin(angle) * 6.6 }]
   }))
 }
 

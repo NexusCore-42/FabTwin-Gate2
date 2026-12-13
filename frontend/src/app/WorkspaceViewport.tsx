@@ -4,6 +4,8 @@ import type { StudioDataset } from "../adapters/contracts";
 const FabViewport = lazy(() => import("../visualization/FabViewport"));
 
 interface ViewportProps {
+  follow?: boolean;
+  frame: import('./replay').ReplayFrame;
   data: StudioDataset;
   selectedId?: string;
   focusRequest?: number;

@@ -16,7 +16,7 @@ public sealed record Gate3aScenarioConfiguration(Gate2ScenarioConfiguration Scen
 
 public sealed partial record Gate2ScenarioConfiguration
 {
-    private static readonly string[] FleetSections = ["vehicles", "nodes", "segments", "zones", "endpoints"];
+    private static readonly string[] FleetSections = ["vehicles", "nodes", "segments", "zones", "endpoints", "routing"];
 
     private static FleetDefinition ParseFleetDefinition(Dictionary<string, List<Row>> sections,
         ImmutableArray<EquipmentDefinition> equipment)
@@ -27,6 +27,17 @@ public sealed partial record Gate2ScenarioConfiguration
             [.. ReadSection(sections, "segments").Select(ParseSegment)],
             [.. ReadSection(sections, "zones").Select(ParseZone)],
             [.. ReadSection(sections, "endpoints").Select(ParseEndpoint)]);
+        var routing = ReadSection(sections, "routing");
+        if (routing.Count > 1)
+            throw new ScenarioConfigurationException("Only one fleet routing policy may be configured.");
+        if (routing.Count == 1)
+        {
+            CheckFields(routing[0], "policy");
+            var name = Text(routing[0], "policy");
+            if (!Enum.TryParse<RoutingPolicy>(name, out var policy) || policy.ToString() != name || !Enum.IsDefined(policy))
+                throw new ScenarioConfigurationException("Unknown fleet routing policy.", routing[0].Line);
+            definition = definition with { Routing = policy };
+        }
         if (FleetModule.Validate(definition) is { } reason)
             throw new ScenarioConfigurationException(reason);
         return definition;

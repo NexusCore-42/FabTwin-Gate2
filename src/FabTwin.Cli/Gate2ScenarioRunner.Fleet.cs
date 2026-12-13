@@ -55,7 +55,7 @@ internal static partial class Gate2ScenarioRunner
         var orders = (checkpoint.State.Get(McsModule.StateKey) is { } mcsState
             ? CanonicalJson.Deserialize<McsState>(mcsState) : McsState.Empty).Orders;
         var executions = fleet?.Executions ?? [];
-        var waitReport = fleet is null ? null : FleetReadiness.Analyze(fleet, material, checkpoint.Pending);
+        var waitReport = fleet is null ? null : FleetReadiness.Analyze(fleet, material, checkpoint.Pending, checkpoint.Now);
         bool unfinished = orders.Any(order => !order.IsTerminal) || !material.CarrierReservations.IsEmpty ||
             executions.Any(execution => execution.Phase is not (FleetPhase.Completed or FleetPhase.Cancelled or FleetPhase.Failed));
         string status = result.Diagnostics.RejectedInitializationCommands > 0 || fleet is null || !audit.Passed ? "fatalError"

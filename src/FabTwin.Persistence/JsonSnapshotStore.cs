@@ -20,7 +20,10 @@ public sealed class JsonSnapshotStore : ISnapshotStore
     public void SaveNew(SimulationCheckpoint checkpoint, JournalPosition position) =>
         Write(checkpoint, position, overwrite: false);
 
-    private void Write(SimulationCheckpoint checkpoint, JournalPosition position, bool overwrite)
+    public void SaveNew(SimulationCheckpoint checkpoint, JournalPosition position, JsonElement experimentState) =>
+        Write(checkpoint, position, overwrite: false, experimentState);
+
+    private void Write(SimulationCheckpoint checkpoint, JournalPosition position, bool overwrite, JsonElement? experimentState = null)
     {
         ArgumentNullException.ThrowIfNull(checkpoint);
         ArgumentNullException.ThrowIfNull(position);
@@ -29,7 +32,7 @@ public sealed class JsonSnapshotStore : ISnapshotStore
             throw new ArgumentException("The checkpoint and journal position must identify the same commit.", nameof(position));
         }
 
-        var payload = new SnapshotPayload(1, new StoredSnapshot(checkpoint, position));
+        var payload = new SnapshotPayload(1, new StoredSnapshot(checkpoint, position) { ExperimentState = experimentState });
         byte[] bytes = CanonicalJson.Serialize(new SnapshotFrame(payload, CanonicalJson.Hash(payload)));
         string stagingPath = Path.Combine(Path.GetDirectoryName(_path)!, $".{Path.GetFileName(_path)}.{Guid.NewGuid():N}.tmp");
         bool stagingExists = false;

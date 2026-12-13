@@ -1,0 +1,22 @@
+[
+  {
+    "id": "trip-robot",
+    "origin": "engineering-scenario",
+    "factType": "RobotWaferTransferStarted",
+    "subject": "etch-a",
+    "delayMicroseconds": 1,
+    "commandType": "equipment.fault",
+    "target": "etch-a",
+    "payload": {"equipment":{"value":"etch-a"},"chamber":null,"cause":"robot-trip"}
+  },
+  {
+    "id": "repair-robot",
+    "origin": "engineering-scenario",
+    "factType": "RobotWaferTransferPaused",
+    "subject": "etch-a",
+    "delayMicroseconds": 5,
+    "commandType": "equipment.recover",
+    "target": "etch-a",
+    "payload": {"equipment":{"value":"etch-a"},"chamber":null,"cause":"robot-trip"}
+  }
+]

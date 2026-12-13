@@ -1,4 +1,4 @@
-import type { StudioDataset } from "./contracts"
+import type { StudioDataset, CommitIndex } from "./contracts"
 
 const datasetFile = "studio/gate3b-integrated.json"
 
@@ -30,8 +30,8 @@ export function validateStudioDataset(input: unknown): StudioDataset {
   const data = input as unknown as StudioDataset
   const run = data.scenario
   requireData(run.phase === "Archived" && typeof run.runId === "string" && typeof run.source === "string" &&
-    validTime(run.timeMicroseconds) && validTime(run.lastLotCompletionMicroseconds) &&
-    run.lastLotCompletionMicroseconds <= run.timeMicroseconds &&
+    validTime(run.timeMicroseconds) && ((run.lastLotCompletionMicroseconds === null && run.status !== "completed") ||
+      (validTime(run.lastLotCompletionMicroseconds) && run.lastLotCompletionMicroseconds <= run.timeMicroseconds)) &&
     validTime(run.commitSequence) && validTime(run.totalFacts) && validTime(run.curatedFacts),
   "missing run provenance")
   requireData([run.sha256, run.stateHash, run.checkpointHash].every(hash => typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash)),
@@ -86,12 +86,81 @@ export function validateStudioDataset(input: unknown): StudioDataset {
       interval.startMicroseconds <= interval.endMicroseconds && interval.endMicroseconds <= run.timeMicroseconds &&
       Array.isArray(interval.objectIds) && interval.objectIds.every(id => objectIds.has(id)), "timeline interval cannot be resolved")
   }
+  requireData(hasRecord(data.replay), "missing replay tracks")
+  const kinds = new Map(data.objects.map(o => [o.id, o.kind]))
+  for (const obj of data.objects) {
+    if (["wafer", "oht", "carrier"].includes(obj.kind)) {
+      requireData(data.replay[obj.id]?.[0]?.at === 0, "missing initial replay track " + obj.id)
+    }
+  }
+  for (const [id, keys] of Object.entries(data.replay)) {
+    requireData(objectIds.has(id) && Array.isArray(keys) && keys.length > 0, "unknown replay track")
+    let lastTime = -1, lastSequence = 0
+    for (const [ordinal, key] of keys.entries()) {
+      requireData(hasRecord(key) && validTime(key.at) && key.at >= lastTime && key.at <= run.timeMicroseconds &&
+        validTime(key.sequence) && key.sequence > lastSequence && key.sequence <= run.commitSequence &&
+        typeof key.status === "string", "unordered or invalid replay observation")
+      lastTime = key.at
+      lastSequence = key.sequence
+      if (kinds.get(id) === "oht") {
+        requireData(Boolean(key.node) !== Boolean(key.segment) &&
+          (key.node ? nodeIds.has(key.node) : segmentIds.has(key.segment!)), "unknown vehicle location")
+      }
+      if (kinds.get(id) === "wafer" || kinds.get(id) === "carrier") {
+        const loc = key.location
+        requireData(loc && loc.kind === key.status && validTime(loc.slot) && objectIds.has(loc.owner), "invalid location owner")
+        if (kinds.get(id) === "wafer") {
+          requireData(validTime(key.version) && (!ordinal || key.version === keys[ordinal - 1].version! + 1), "wafer version gap")
+          requireData(loc.kind === "CarrierSlot" ? kinds.get(loc.owner) === "carrier" : kinds.get(loc.owner) === "equipment",
+            "invalid wafer holder")
+          if (loc.kind === "ChamberSlot" || loc.kind === "RobotEndEffector") {
+            requireData(kinds.get(loc.owner + "/" + loc.position) === (loc.kind === "ChamberSlot" ? "chamber" : "robot"), "invalid tool position")
+          }
+        }
+      }
+    }
+  }
   return data
+}
+
+async function sha256(bytes: Uint8Array<ArrayBuffer>) {
+  const digest = await crypto.subtle.digest("SHA-256", bytes)
+  return Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("")
+}
+
+export async function verifyCommitIndex(data: StudioDataset, bytes: Uint8Array<ArrayBuffer>): Promise<CommitIndex> {
+  // Vite preview sends Content-Encoding, while static hosting can serve the raw gzip.
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))
+    bytes = new Uint8Array(await new Response(stream).arrayBuffer())
+  }
+  requireData(await sha256(bytes) === data.indexHash, "commit index digest mismatch")
+  const index = JSON.parse(new TextDecoder().decode(bytes)) as CommitIndex
+  requireData(index.runId === data.scenario.runId && index.commits.length === data.scenario.commitSequence &&
+    index.replayHash === await sha256(new TextEncoder().encode(JSON.stringify(data.replay))), "projection and journal disagree")
+  let count = 0, time = 0
+  for (const commit of index.commits) {
+    requireData(validTime(commit.at) && commit.at >= time && commit.at <= data.scenario.timeMicroseconds, "invalid commit time")
+    count += commit.facts.length
+    time = commit.at
+  }
+  requireData(count === data.scenario.totalFacts, "missing committed facts")
+  for (const track of Object.values(data.replay)) {
+    for (const key of track) {
+      const commit = index.commits[key.sequence - 1]
+      requireData(commit?.at === key.at && commit.facts[key.factIndex], "unresolved replay evidence")
+    }
+  }
+  return index
 }
 
 export async function loadStudioDataset(signal?: AbortSignal): Promise<StudioDataset> {
   const base = import.meta.env?.BASE_URL ?? "/"
   const response = await fetch(`${base}${datasetFile}`, { signal })
   if (!response.ok) throw new Error(`The Gate 3B archive could not be opened (HTTP ${response.status}).`)
-  return validateStudioDataset(await response.json())
+  const data = validateStudioDataset(await response.json())
+  const index = await fetch(base + "studio/commit-index.gz", { signal })
+  if (!index.ok) throw new Error("The commit index is unavailable.")
+  data.index = await verifyCommitIndex(data, new Uint8Array(await index.arrayBuffer()))
+  return data
 }

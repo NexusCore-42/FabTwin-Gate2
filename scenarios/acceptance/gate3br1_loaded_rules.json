@@ -1,0 +1,30 @@
+[
+  {
+    "id": "trip-loaded",
+    "origin": "engineering-scenario",
+    "factType": "FleetSegmentEntered",
+    "occurrence": 2,
+    "delayMicroseconds": 1,
+    "commandType": "fleet.health",
+    "target": "amhs/fleet",
+    "payload": {"vehicleId":"oht-a","health":"Faulted"}
+  },
+  {
+    "id": "repair-loaded",
+    "origin": "engineering-scenario",
+    "factType": "FleetRecoveryRequired",
+    "delayMicroseconds": 12,
+    "commandType": "fleet.health",
+    "target": "amhs/fleet",
+    "payload": {"vehicleId":"oht-a","health":"Available"}
+  },
+  {
+    "id": "resume-loaded",
+    "origin": "engineering-scenario",
+    "factType": "FleetRecoveryRequired",
+    "delayMicroseconds": 13,
+    "commandType": "fleet.recover",
+    "target": "amhs/fleet",
+    "payload": {"orderId":"visit/5/lot-a/1/0/1/in","confirmedLocation":{"kind":"Oht","owner":"oht-a","slot":1},"timeout":{"microseconds":100}}
+  }
+]

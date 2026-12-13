@@ -75,6 +75,9 @@ export interface StudioEvent {
 }
 
 export interface StudioInterval {
+  visit?: string
+  processJob?: string
+  controlJob?: string
   id: string
   category: "lot" | "processing" | "transport" | "track"
   label: string
@@ -144,6 +147,9 @@ export interface StudioMetric {
 }
 
 export interface StudioDataset {
+  indexHash: string
+  index?: CommitIndex
+  replay: Record<string, ReplayKey[]>
   schemaVersion: 1
   scenario: {
     id: string
@@ -152,7 +158,7 @@ export interface StudioDataset {
     phase: "Archived"
     status: string
     timeMicroseconds: number
-    lastLotCompletionMicroseconds: number
+    lastLotCompletionMicroseconds: number | null
     commitSequence: number
     totalFacts: number
     curatedFacts: number
@@ -177,4 +183,77 @@ export interface StudioDataset {
     violationCount: number
     source: string
   }
+}
+
+export interface ReplayKey {
+  factIndex: number
+  version?: number
+  recipe?: string
+  reservation?: string
+  recovery?: string
+  availability?: string
+  setup?: string
+  at: number
+  sequence: number
+  status: string
+  node?: string | null
+  segment?: string | null
+  health?: string
+  execution?: string | null
+  entered?: number
+  due?: number
+  location?: StudioLocation
+}
+
+export interface CommitRecord {
+  at: number
+  phase?: string
+  command?: string
+  eventId?: string
+  parentCause?: string
+  outcome: string
+  reason?: string
+  facts: CommitFact[]
+}
+
+export interface CommitFact {
+  type: string
+  module: string
+  subject: string
+  causationId?: string
+  correlationId?: string
+  reason?: string
+  evidence?: {
+    caseId?: string
+    status?: string
+    version?: number
+    equipment?: string
+    visit?: string
+    lot?: string
+    carrier?: string
+    processJob?: string
+    controlJob?: string
+    wafers?: string[]
+    requestIds?: string[]
+    operator?: string
+    decisionReason?: string
+    evidenceVersion?: number
+    purpose?: string
+    attempt?: number
+    observedState?: string
+    actions?: string[]
+  }
+}
+
+export interface CommitIndex {
+  runId: string
+  replayHash: string
+  commits: CommitRecord[]
+  observations: Record<string, ReplayKey[]>
+  transitions: { sequence: number; factIndex: number; at: number; id: string; status: string; previous?: string; equipment: string; reason?: string }[]
+  transactions: {
+    sequence: number; factIndex: number; at: number; state: string
+    request: { equipment: {value: string}; requestId: string; service: string; payload: unknown }
+    response?: { reason?: string; payload?: unknown }
+  }[]
 }

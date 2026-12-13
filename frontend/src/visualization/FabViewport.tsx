@@ -18,16 +18,18 @@ const cameraNames: Record<CameraView, string> = {
   isometric: 'Isometric', perspective: 'Perspective', top: 'Top', front: 'Front',
 }
 
-const labelKinds = new Set(['equipment', 'oht', 'stocker', 'buffer', 'track', 'zone', 'carrier', 'loadPort'])
+const labelKinds = new Set(['equipment', 'oht', 'stocker', 'buffer', 'track', 'zone', 'carrier', 'loadPort', 'chamber', 'robot'])
 
 interface FabViewportProps {
-  data: StudioDataset
+  frame: import('../app/replay').ReplayFrame
+  follow?: boolean
+  data: Pick<StudioDataset, 'objects' | 'topology'>
   selectedId?: string
   onSelect: (id: string) => void
   focusRequest?: number
 }
 
-export default function FabViewport({ data, selectedId, onSelect, focusRequest }: FabViewportProps) {
+export default function FabViewport({ data, selectedId, onSelect, focusRequest, frame, follow }: FabViewportProps) {
   const viewportRef = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<HTMLDivElement>(null)
   const controllerRef = useRef<FabController | null>(null)
@@ -78,19 +80,19 @@ export default function FabViewport({ data, selectedId, onSelect, focusRequest }
   }, [selectedId, status])
 
   useEffect(() => {
-    if (focusRequest !== previousFocus.current) {
-      previousFocus.current = focusRequest
-      controllerRef.current?.focus()
-    }
-  }, [focusRequest])
-
-  useEffect(() => {
     for (const layer of Object.keys(layers) as SceneLayer[]) {
       controllerRef.current?.setLayer(layer, layers[layer])
     }
   }, [layers, status])
 
   useEffect(() => { controllerRef.current?.setCamera(cameraMode) }, [cameraMode, status])
+  useEffect(() => {
+    controllerRef.current?.showFrame(frame)
+    if (follow || focusRequest !== previousFocus.current) {
+      previousFocus.current = focusRequest
+      controllerRef.current?.focus()
+    }
+  }, [frame, status, follow, selectedId, focusRequest])
   useEffect(() => { controllerRef.current?.setNavigation(mode) }, [mode, status])
 
   useEffect(() => {
@@ -132,7 +134,7 @@ export default function FabViewport({ data, selectedId, onSelect, focusRequest }
 
   return (
     <div ref={viewportRef} className={expanded ? 'fab-viewport fab-viewport--expanded' : 'fab-viewport'}
-      data-viewport="" data-camera-mode={cameraMode} data-selected-object={selectedId ?? ''}
+      data-viewport="" data-frame-time={frame.time} data-camera-mode={cameraMode} data-selected-object={selectedId ?? ''}
       data-visible-layers={(Object.keys(layers) as SceneLayer[]).filter(layer => layers[layer]).join(' ')}
       data-scene-status={status} data-fullscreen={full}
     >
@@ -202,7 +204,7 @@ export default function FabViewport({ data, selectedId, onSelect, focusRequest }
         </div>
         {status !== 'ready' && <div className="fab-scene-message" role="status">
           <Box size={21}/>
-          {status === 'loading' ? 'Loading schematic…' : '3D unavailable in this browser. Use the object tree and inspector to explore the archived run.'}
+          {status === 'loading' ? 'Loading schematic…' : '3D unavailable in this browser. Use the object tree and inspector to explore the run.'}
         </div>}
       </div>
     </div>

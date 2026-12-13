@@ -22,7 +22,11 @@ internal static class Program
           FabTwin.Cli gate3a-run <scenario.yaml> <journal.jsonl> [--report-dir <path>]
           FabTwin.Cli gate3a-replay <journal.jsonl> [--report-dir <path>]
           FabTwin.Cli gate3b-run <scenario.yaml> <journal.jsonl> [--report-dir <path>]
+          FabTwin.Cli gate3b-inject <scenario.yaml> <journal.jsonl> <rules.json> [--until <us> <snapshot> | --resume <snapshot>]
           FabTwin.Cli gate3b-replay <journal.jsonl> [--report-dir <path>]
+          FabTwin.Cli gate3b-pause <scenario.yaml> <journal.jsonl> --until <us> <snapshot>
+          FabTwin.Cli gate3b-step <scenario.yaml> <journal.jsonl> --count <n> <snapshot>
+          FabTwin.Cli gate3b-resume <scenario.yaml> <journal.jsonl> <snapshot> [--report-dir <path>]
         """;
 
     public static int Main(string[] args)
@@ -63,6 +67,18 @@ internal static class Program
                     return Gate2ScenarioRunner.ReplayFleet(journal, replayOptions);
                 case ["gate3b-run", var scenario, var journal, .. var productionOptions]:
                     return Gate2ScenarioRunner.RunProduction(scenario, journal, productionOptions);
+                case ["gate3b-inject", var scenario, var journal, var rules]:
+                    return Gate2ScenarioRunner.InjectProduction(scenario, journal, rules);
+                case ["gate3b-inject", var scenario, var journal, var rules, "--until", var time, var path]:
+                    return Gate2ScenarioRunner.InjectProduction(scenario, journal, rules, path, long.Parse(time, CultureInfo.InvariantCulture));
+                case ["gate3b-inject", var scenario, var journal, var rules, "--resume", var path]:
+                    return Gate2ScenarioRunner.InjectProduction(scenario, journal, rules, path);
+                case ["gate3b-pause", var scenario, var journal, "--until", var time, var path]:
+                    return Gate2ScenarioRunner.PauseProduction(scenario, journal, path, long.Parse(time, CultureInfo.InvariantCulture), false);
+                case ["gate3b-step", var scenario, var journal, "--count", var count, var path]:
+                    return Gate2ScenarioRunner.PauseProduction(scenario, journal, path, long.Parse(count, CultureInfo.InvariantCulture), true);
+                case ["gate3b-resume", var scenario, var journal, var snapshot, .. var resumeOptions]:
+                    return Gate2ScenarioRunner.RunProduction(scenario, journal, resumeOptions, snapshot);
                 case ["gate3b-replay", var journal, .. var productionReplayOptions]:
                     return Gate2ScenarioRunner.ReplayProduction(journal, productionReplayOptions);
                 default:

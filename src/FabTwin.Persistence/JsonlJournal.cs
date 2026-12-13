@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics;
 using System.Text.Json;
 using FabTwin.Contracts;
 
@@ -31,6 +32,9 @@ public sealed class JsonlJournal : ICommitJournal, IDisposable
 
     public RunManifest Manifest { get; }
     public JournalPosition Position { get; private set; }
+    public TimeSpan EncodeElapsed { get; private set; }
+    public TimeSpan WriteElapsed { get; private set; }
+    public TimeSpan FlushElapsed { get; private set; }
 
     public static JsonlJournal Create(string path, RunManifest manifest)
     {
@@ -39,7 +43,8 @@ public sealed class JsonlJournal : ICommitJournal, IDisposable
         try
         {
             var (bytes, hash) = EncodeFrame(new FramePayload("manifest", null, manifest, null));
-            WriteFrame(stream, bytes);
+            WriteBytes(stream, bytes);
+            stream.Flush(flushToDisk: true);
             return new JsonlJournal(stream, manifest, new JournalPosition(0, hash));
         }
         catch
@@ -49,7 +54,7 @@ public sealed class JsonlJournal : ICommitJournal, IDisposable
         }
     }
 
-    public static JsonlJournal OpenForAppend(string path, JournalPosition? expectedPosition = null)
+    public static JsonlJournal OpenForAppend(string path, JournalPosition? expectedPosition = null, bool rejectIncompleteTail = false)
     {
         var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
         try
@@ -63,6 +68,8 @@ public sealed class JsonlJournal : ICommitJournal, IDisposable
 
             if (scan.HasIncompleteTail)
             {
+                if (rejectIncompleteTail)
+                    throw new InvalidDataException("Cannot append to an incomplete journal.");
                 stream.SetLength(scan.ValidLength);
                 stream.Flush(flushToDisk: true);
             }
@@ -99,10 +106,17 @@ public sealed class JsonlJournal : ICommitJournal, IDisposable
             throw new InvalidOperationException("A commit must follow the last journal sequence.");
         }
 
+        var start = Stopwatch.GetTimestamp();
         var (bytes, hash) = EncodeFrame(new FramePayload("commit", Position.Hash, null, record));
+        EncodeElapsed += Stopwatch.GetElapsedTime(start);
         // Once a write is attempted, an I/O failure leaves the on-disk boundary uncertain.
         _failed = true;
-        WriteFrame(_stream, bytes);
+        start = Stopwatch.GetTimestamp();
+        WriteBytes(_stream, bytes);
+        WriteElapsed += Stopwatch.GetElapsedTime(start);
+        start = Stopwatch.GetTimestamp();
+        _stream.Flush(flushToDisk: true);
+        FlushElapsed += Stopwatch.GetElapsedTime(start);
         Position = new JournalPosition(record.CommitSequence, hash);
         _failed = false;
         return Position;
@@ -123,11 +137,10 @@ public sealed class JsonlJournal : ICommitJournal, IDisposable
         return (CanonicalJson.Serialize(new Frame(payload, hash)), hash);
     }
 
-    private static void WriteFrame(FileStream stream, ReadOnlySpan<byte> data)
+    private static void WriteBytes(FileStream stream, ReadOnlySpan<byte> data)
     {
         stream.Write(data);
         stream.WriteByte((byte)'\n');
-        stream.Flush(flushToDisk: true);
     }
 
     private static ScanResult Scan(FileStream stream, List<JournalEntry>? entries)

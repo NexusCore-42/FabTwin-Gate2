@@ -51,6 +51,37 @@
 .playback-header .square { width: 27px; height: 26px; }
 
 .studio-content { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 8px 8px 6px; }
+.replay-scrubber { display:flex; align-items:center; gap:12px; padding:2px 12px; color:#37506b; font-size:12px; }
+.replay-scrubber input { flex:1; accent-color:#2369e6; }
+.replay-scrubber input[type="number"] { width:75px; }
+.replay-scrubber button, .replay-scrubber input[type="number"], .global-context select, .playback-header select, .commit-evidence input {
+  border:1px solid #cbd7e8; background:#fff; color:#264569; border-radius:4px; padding:4px 7px;
+}
+.replay-scrubber button:disabled { color:#74829a; background:#f2f6fa; }
+.commit-evidence details, .commit-evidence article { padding:8px; border-bottom:1px solid #d7e1ed; }
+.commit-evidence pre { white-space:pre-wrap; }
+.incident-counts, .incident-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; }
+.incident-counts { background:#f0f5ff; padding:10px; color:#304765; margin-bottom:14px; }
+.incident-counts b { color:#154cab; padding-left:4px; }
+.commit-evidence:has(.incident-grid) { display:flex; flex-direction:column; }
+.incident-grid { display:grid; grid-template-columns:minmax(180px, 36%) minmax(0, 1fr); gap:18px; min-height:230px; flex:1; }
+.incident-grid > div { overflow:auto; padding:2px 8px 10px 2px; }
+.incident-grid input { width:100%; }
+.incident-grid button { text-align:left; white-space:normal; height:auto; overflow-wrap:anywhere; padding:7px; color:#174b85; background:white; }
+.incident-grid button:is([data-linked],[data-incident]) { display:grid; gap:4px; width:100%; border-bottom:1px solid #dce4f1; }
+.incident-grid button span { color:#496584; font-size:11px; }
+.incident-grid button[data-level="Error"], .incident-grid button[data-level="Critical"] { border-left:3px solid #c53638; }
+.incident-grid button[data-level="Warning"] { border-left:3px solid #d08712; }
+.incident-grid button:hover, .incident-grid button[aria-pressed=true] { background:#e1edff; }
+.incident-actions { gap:6px; }
+.incident-actions button { border:1px solid #b3c9e8; border-radius:4px; }
+@media (max-width: 710px) { .incident-grid { grid-template-columns:1fr; } }
+.commit-evidence, .inspector-section, .replay-inspector { overflow-wrap:anywhere; }
+.inspector-section summary, .commit-evidence summary { cursor:pointer; color:#214e87; font-weight:600; padding:4px; }
+.inspector-section .activity-list button { flex-wrap:wrap; white-space:normal; text-align:left; }
+.replay-scrubber output { min-width:76px; text-align:right; font-variant-numeric:tabular-nums; }
+.replay-inspector { display:grid; gap:3px; padding:8px 14px; background:#eef5fe; color:#234d78; }
+.fab-scene-label.replay-active { border-color:#178355; color:#126143; }
 .workspace-grid {
   flex: 1; min-height: 0; min-width: 0; display: grid; gap: 7px;
   grid-template-columns: var(--left-width) minmax(0, 1fr) var(--right-width);
@@ -155,6 +186,9 @@
 .relationship-list button span, .activity-list button strong { flex: 1; }
 .relationship-list button:hover, .activity-list button:hover { background: #edf5ff; color: #1459be; }
 .activity-list small { color: #6080a1; white-space: nowrap; }
+.inspector-section details small, details.inspector-section .activity-list small { white-space:normal; width:100%; line-height:1.4; }
+details.inspector-section .activity-list button strong { flex-basis:100%; }
+.trace-history [aria-current="step"] { background:#edf5ff; color:#1459be; }
 .event-annotation { margin-top: 8px; padding: 7px 8px; display: grid; gap: 2px; color: #19487d; border: 1px solid #d5e7fc; background: #f0f7ff; border-radius: 6px; }
 .event-annotation strong { font-size: 11px; }
 .event-annotation span { font-size: 10px; overflow-wrap: anywhere; }

@@ -58,13 +58,22 @@ public sealed partial class EquipmentModule : IEquipmentCommunicationEndpoint
         if (InspectCarrier(equipment, view, expected.Port) is not { Carrier: not null } status ||
             !PortIsReady(equipment, expected.Port))
             return new(request.RequestId, false, "No carrier is ready for identification.");
-        var confirmed = status.Carrier == expected.Expected;
+        var sensor = request.ReaderFault switch
+        {
+            ReaderDisturbance.Failed => new PortSensor(ReaderQuality.Failed),
+            ReaderDisturbance.Unknown => new PortSensor(ReaderQuality.Unknown),
+            _ => equipment.LoadPorts.Single(item => item.Definition.Id == expected.Port).Definition.Sensor
+        };
+        var confirmed = request.ReaderFault != ReaderDisturbance.IdMismatch && status.Carrier == expected.Expected &&
+            (sensor?.ReportedId is null || sensor.ReportedId == expected.Expected.Value) &&
+            (sensor is null || sensor.Quality == ReaderQuality.Good);
         var verification = CurrentVerification(view, equipment.Definition.Id, expected.Port, _material.Read(view), status.Carrier);
         verification = verification with { CarrierVerified = confirmed, SlotMapVerified = false, AccessGranted = false };
         SaveVerification(draft, verification);
         return CarrierResult(request, WithStagedVersion(status, view) with
             { CarrierVerified = confirmed, SlotMapVerified = false, AccessGranted = false },
-            confirmed, confirmed ? null : "Carrier ID mismatch.");
+            confirmed, confirmed ? null : sensor is { Quality: not ReaderQuality.Good }
+                ? $"Carrier reader quality: {sensor.Quality}." : "Carrier ID mismatch.");
     }
 
     private EquipmentResponse VerifySlots(EquipmentRequest request, EquipmentState equipment, IReadView view,
@@ -73,12 +82,19 @@ public sealed partial class EquipmentModule : IEquipmentCommunicationEndpoint
         if (InspectCarrier(equipment, view, expected.Port) is not { CarrierVerified: true, Carrier: not null, SlotMap: not null } status ||
             !PortIsReady(equipment, expected.Port))
             return new(request.RequestId, false, "Carrier identity must be verified before the slot map.", statusOrNull());
-        bool match = !expected.ExpectedOccupied.IsDefault &&
-            status.SlotMap.Occupied.Select(item => item.Slot).SequenceEqual(expected.ExpectedOccupied.Order());
+        var sensor = equipment.LoadPorts.Single(item => item.Definition.Id == expected.Port).Definition.Sensor;
+        var observed = sensor?.ReportedSlots ?? [.. status.SlotMap.Occupied.Select(item => item.Slot)];
+        bool match = request.ReaderFault != ReaderDisturbance.SlotMismatch && !expected.ExpectedOccupied.IsDefault && !observed.IsDefault &&
+            observed.Distinct().Count() == observed.Length && observed.All(slot => slot > 0 && slot <= status.SlotMap.Capacity) &&
+            observed.Order().SequenceEqual(expected.ExpectedOccupied.Order());
+        var identityMismatch = sensor?.IdentifyWafers == true && expected.ExpectedIdentities is { } identities &&
+            !status.SlotMap.Occupied.SequenceEqual(identities.OrderBy(item => item.Slot));
+        match &= !identityMismatch;
         var verification = CurrentVerification(view, equipment.Definition.Id, expected.Port, _material.Read(view), status.Carrier);
-        SaveVerification(draft, verification with { SlotMapVerified = match, AccessGranted = false });
+        SaveVerification(draft, verification with { SlotMapVerified = match, AccessGranted = false,
+            ObservedSlots = observed, ExpectedSlots = expected.ExpectedOccupied.IsDefault ? null : expected.ExpectedOccupied });
         return CarrierResult(request, WithStagedVersion(status, view) with { SlotMapVerified = match, AccessGranted = false },
-            match, match ? null : "Slot map mismatch.");
+            match, match ? null : identityMismatch ? "Wafer identity mismatch." : "Slot map mismatch.");
 
         EquipmentNotification? statusOrNull() => InspectCarrier(equipment, view, expected.Port) is { } prior
             ? new EquipmentNotification(request.RequestId, Carrier: prior) : null;
@@ -186,6 +202,12 @@ public sealed partial class EquipmentModule : IEquipmentCommunicationEndpoint
         FormattableString.Invariant($"device-wafer/{equipment.Value.Length}/{equipment.Value}/{wafer.Value}");
 
     internal sealed record CarrierVerification(EquipmentId Equipment, LoadPortId Port, CarrierId? Carrier,
-        long CarrierVersion, bool CarrierVerified, bool SlotMapVerified, bool AccessGranted);
+        long CarrierVersion, bool CarrierVerified, bool SlotMapVerified, bool AccessGranted)
+    {
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public ImmutableArray<int>? ObservedSlots { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public ImmutableArray<int>? ExpectedSlots { get; init; }
+    }
 
 }

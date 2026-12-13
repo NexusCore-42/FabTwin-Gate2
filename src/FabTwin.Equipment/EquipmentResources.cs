@@ -45,6 +45,13 @@ public sealed partial class EquipmentModule
                 request.Equipment, changed);
         }
 
+        if (_productionMode)
+        {
+            var alarm = new AlarmObservation(request.Equipment, request.Chamber, request.Cause, add,
+                checked(view.StateVersion + 1), view.Now);
+            _reportPublisher?.StageReport(view, draft, new EquipmentNotification(
+                FormattableString.Invariant($"alarm/{request.Equipment.Value}/{alarm.Version}")) { Alarm = alarm });
+        }
         var jobs = ReadJobs(view, request.Equipment);
         var interruptedJob = !_productionMode && add && jobs.Active is { } active &&
             (request.Chamber is null || request.Chamber == active.Chamber) ? active : null;

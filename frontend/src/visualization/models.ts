@@ -98,9 +98,14 @@ export class ModelKit {
     let material = this.statusLights.get(color)
     if (!material) {
       material = new MeshStandardMaterial({ color, emissive: color, emissiveIntensity: .38, roughness: .38 })
+      material.userData.statusLamp = true
       this.statusLights.set(color, material)
     }
     return material
+  }
+
+  disposeLamps() {
+    for (const material of this.statusLights.values()) material.dispose()
   }
 
   floorTexture() {

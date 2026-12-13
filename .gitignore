@@ -3,3 +3,11 @@
 TestResults/
 *.user
 /FabTwin-Gate2.zip
+
+# Local simulation evidence, session state, logs and process files.
+# Keep the versioned Gate 3B archive and the curated screenshots in docs.
+/artifacts/*.log
+/artifacts/gate3b-r/
+/artifacts/gate3b-r1/
+/artifacts/gate3c/
+/artifacts/recheck/

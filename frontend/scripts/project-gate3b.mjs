@@ -6,13 +6,16 @@ import { createInterface } from "node:readline"
 import { Transform } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { fileURLToPath } from "node:url"
-import { createInflateRaw } from "node:zlib"
+import { createInflateRaw, gzipSync } from "node:zlib"
 
 const root = fileURLToPath(new URL("../../", import.meta.url))
-const evidence = "artifacts/gate3b"
+const review = process.argv[2] === "--fault-run" ? process.argv[3] : null
+const acceptance = Boolean(review) || process.argv.includes("--acceptance")
+const run = review ?? (process.env.FABTWIN_ACCEPTANCE_DIR ?? "artifacts/gate3b-r/acceptance/six-lot") + "/run-1"
+const evidence = acceptance ? run + "/raw" : "artifacts/gate3b"
 const summarySource = `${evidence}/production-summary.json`
-const journalSource = `${evidence}/integrated/events.jsonl.zip`
-const waferSource = `${evidence}/integrated/wafer-summary.json`
+const journalSource = acceptance ? run + "/events.jsonl" : `${evidence}/integrated/events.jsonl.zip`
+const waferSource = acceptance ? evidence + "/wafer-summary.json" : `${evidence}/integrated/wafer-summary.json`
 const invariantsSource = `${evidence}/invariants-report.json`
 const scenarioPath = "scenarios/acceptance/gate3b_reentrant_fab.yaml"
 const domainId = value => typeof value === "string" ? value : value?.value
@@ -26,10 +29,40 @@ function requireCondition(condition, message) {
   if (!condition) throw new Error(message)
 }
 
+const caseEvents = new Set(["RecoveryCaseOpened", "RecoveryCaseChanged", "RecoveryCaseClosed"])
+function compactFact(fact) {
+  const body = fact.payload ?? {}
+  const recovery = caseEvents.has(fact.type)
+  const lot = fact.type === "LotProductionHeld" ? body.definition : undefined
+  const wafers = body.waferIds ?? body.chamber?.work?.wafers ?? lot?.wafers
+  const requestIds = [body.originalId, body.originalRequestId, body.queryId, body.request?.requestId]
+    .map(domainId).filter(Boolean)
+  const evidence = {
+    caseId: recovery ? body.id : body.recoveryCaseId,
+    status: recovery ? body.status : domainId(body.decision) ?? domainId(body.state),
+    version: recovery ? body.version : undefined,
+    equipment: domainId(body.equipmentId ?? body.equipment ?? body.request?.equipment),
+    visit: body.visitId ?? body.currentVisitId,
+    lot: domainId(body.lotId ?? lot?.id), carrier: domainId(body.carrierId ?? lot?.carrier),
+    processJob: body.processJobId, controlJob: body.controlJobId,
+    wafers: Array.isArray(wafers) ? wafers.map(domainId).filter(Boolean) : undefined,
+    requestIds: requestIds.length ? [...new Set(requestIds)] : undefined,
+    actions: recovery && body.allowedAction && body.status === "AwaitingDisposition" ? [body.allowedAction] : undefined,
+    operator: body.decision?.operator, decisionReason: body.decision?.reason, evidenceVersion: body.evidenceVersion,
+    purpose: body.purpose, attempt: body.monitor?.number, observedState: body.monitor?.lastState,
+  }
+  return {
+    type: fact.type, module: fact.module, subject: fact.subject, correlationId: fact.correlationId,
+    causationId: fact.causationId, reason: body.reason ?? (body.chamber?.faults?.length ? body.chamber.faults.join(", ") : undefined),
+    evidence: Object.values(evidence).some(Boolean) ? evidence : undefined,
+  }
+}
+
 // The checked-in archive has a single, ordinary deflate member. A bounded stream
 // avoids expanding its 408 MB journal into a second file or a giant in-memory string.
 async function openJournal() {
   const archive = resolve(root, journalSource)
+  if (acceptance) return createReadStream(archive)
   const handle = await open(archive, "r")
   try {
     const header = Buffer.alloc(30)
@@ -56,7 +89,8 @@ function readJournalState() {
     equipment: new Map(), chambers: new Map(), ports: new Map(), robots: new Map(), vehicles: new Map(),
     orderVersions: new Map(), orderStart: new Map(), orderEnd: new Map(), executions: new Map(),
     openTracks: new Map(), observedTracks: new Map(), traversals: [],
-    visitsCompleted: new Map(), events: [], sampled: new Set(),
+    visitsCompleted: new Map(), events: [], sampled: new Set(), replay: Object.create(null),
+    commits: [], observations: Object.create(null), transactions: [], transitions: [], jobs: new Map(),
   }
 }
 
@@ -99,6 +133,57 @@ function trackChanges(state, fact, vehicle) {
 function trackEvidence(state, fact) {
   const body = fact.payload
   const sequence = fact.id.commitSequence
+  const record = (id, values) => {
+    const history = state.replay[id] ??= []
+    const key = { at: time(fact.occurredAt), sequence, factIndex: fact.id.factIndex, ...values }
+    if (history.at(-1)?.sequence === sequence) history[history.length - 1] = key
+    else history.push(key)
+  }
+  if (fact.type === "FleetConfigured") {
+    for (const vehicle of body.vehicles) record(vehicle.id, { status: "Idle", node: vehicle.initialNode, health: vehicle.initialHealth })
+  }
+  if (fact.module === "fleet" && body.vehicle) {
+    const v = body.vehicle
+    record(v.id, { status: v.motion, health: v.health, node: v.node, segment: v.segment,
+      entered: time(v.permit?.enteredAt), due: time(v.permit?.due), execution: v.executionId })
+  }
+  if (fact.type === "material.seeded") {
+    for (const c of body.carriers) record(domainId(c.id), { status: c.location.kind, location: c.location })
+    for (const wafer of body.wafers) record(domainId(wafer.id), { status: wafer.location.kind, location: wafer.location, version: wafer.version })
+  }
+  if (fact.module === "material" && body.moves) {
+    for (const move of body.moves) {
+      const id = domainId(move.wafer)
+      const prior = state.replay[id]?.at(-1)
+      requireCondition(prior?.version === move.expectedVersion && JSON.stringify(prior.location) === JSON.stringify(move.from),
+        "Wafer movement lacks a matching committed source for " + id)
+      record(id, { status: move.to.kind, location: move.to, version: move.expectedVersion + 1 })
+    }
+  }
+  const evidence = { sequence, factIndex: fact.id.factIndex, at: time(fact.occurredAt) }
+  if (fact.module === "eap" && body.request) state.transactions.push({ ...evidence, ...body })
+  if (fact.type === "HostReportReceived" && body.wafer) {
+    const observations = state.observations[domainId(body.wafer.wafer)] ??= []
+    if (!observations.length || body.wafer.version > observations.at(-1).version)
+      observations.push({ ...evidence, version: body.wafer.version, location: body.wafer.location, status: body.wafer.location.kind })
+  }
+  if (fact.module === "equipment" && body.processJobs) {
+    for (const job of [...body.processJobs, ...body.controlJobs]) {
+      const previous = state.jobs.get(job.id)
+      if (previous !== job.status) {
+        state.transitions.push({ ...evidence, id: job.id, previous, status: job.status, equipment: fact.subject, reason: job.reason })
+        state.jobs.set(job.id, job.status)
+      }
+    }
+  }
+  if (fact.type === "E84PortChanged") record(domainId(body.definition.id), {status: body.readiness, reservation: body.reservationId, recovery: body.recovery})
+  if (body.robot?.definition && fact.module === "equipment") record(fact.subject + "/" + domainId(body.robot.definition.id), {status: body.robot.transfer ? "Transferring" : "Idle"})
+  if (fact.type === "material.carrier-custody-transferred") record(domainId(body.carrier), { status: body.to.kind, location: body.to })
+  if (fact.module === "mcs" && body.demand?.orderId) record(body.demand.orderId, { status: body.status })
+  if (body.chamber?.definition && fact.module === "equipment") {
+    record(fact.subject + "/" + domainId(body.chamber.definition.id), { status: body.chamber.processing, recipe: body.chamber.currentRecipe,
+      health: body.chamber.fault, availability: body.chamber.availability, setup: body.chamber.setup })
+  }
   if (fact.type === "FleetConfigured") {
     state.topology = topologyOf(body)
   } else if (fact.type === "EquipmentConfigured") {
@@ -183,7 +268,7 @@ async function readJournal(verification) {
   const state = readJournalState()
   const hash = createHash("sha256")
   let journalBytes = 0
-  await pipeline(await openJournal(), createInflateRaw(), new Transform({
+  await pipeline(await openJournal(), ...(acceptance ? [] : [createInflateRaw()]), new Transform({
     transform(chunk, encoding, callback) {
       hash.update(chunk)
       journalBytes += chunk.length
@@ -192,6 +277,10 @@ async function readJournal(verification) {
   }), async source => {
     for await (const line of createInterface({ input: source, crlfDelay: Infinity })) {
       const { hash: rowHash, payload } = JSON.parse(line)
+      if (review) {
+        const raw = line.slice(line.indexOf('"payload":') + '"payload":'.length, -1)
+        requireCondition(createHash("sha256").update(raw).digest("hex") === rowHash, "Invalid journal payload hash.")
+      }
       requireCondition(payload.previousHash === state.lastHash, "Journal hash link changed.")
       state.lastHash = rowHash
       if (payload.record === null) {
@@ -201,6 +290,10 @@ async function readJournal(verification) {
         continue
       }
       const { commitSequence, facts } = payload.record
+      const { trigger, now, outcome, reason } = payload.record
+      state.commits.push({ at: time(now), phase: trigger?.key?.phase ?? trigger?.command?.phase,
+        command: trigger?.command?.type, eventId: trigger?.eventId, parentCause: trigger?.command?.causationId,
+        outcome, reason, facts: facts.map(compactFact) })
       requireCondition(commitSequence === ++state.commitments, "Journal commit sequence has a gap.")
       for (const [factIndex, fact] of facts.entries()) {
         requireCondition(fact.id.commitSequence === commitSequence && fact.id.factIndex === factIndex,
@@ -213,7 +306,7 @@ async function readJournal(verification) {
   })
   requireCondition(hash.digest("hex") === verification.jsonlSha256 && journalBytes === verification.journalBytes &&
     state.lastHash === verification.journalChainHash && state.commitments === verification.commits &&
-    state.totalFacts === verification.facts, "Journal bytes do not match checked-in Gate 3B evidence.")
+    (acceptance || state.totalFacts === verification.facts), "Journal bytes do not match Gate 3B evidence.")
   requireCondition(state.topology && state.mes && state.openTracks.size === 0,
     "Expected the completed fleet and MES configuration in the journal.")
   return state
@@ -441,6 +534,7 @@ function projectTimeline(state, visits, transports, wafers) {
     startMicroseconds: time(run.startedAt), endMicroseconds: time(run.completedAt),
     objectIds: [domainId(run.equipment), `${domainId(run.equipment)}/${domainId(run.chamber)}`, domainId(wafer.id), wafer.lotId],
     source: waferSource, startSequence: run.startedCommit, endSequence: run.completedCommit,
+    visit: run.visitId, processJob: run.processJobId, controlJob: run.controlJobId,
   })))
   return [...lotVisits, ...transportIntervals, ...processing, ...state.traversals].sort((a, b) =>
     a.startMicroseconds - b.startMicroseconds || (a.startSequence ?? 0) - (b.startSequence ?? 0))
@@ -474,14 +568,34 @@ function projectMetrics(state, summary) {
 }
 
 const [summary, verifications, wafers, invariants] = await Promise.all([
-  readJson(summarySource), readJson(`${evidence}/scenario-verification.json`), readJson(waferSource), readJson(invariantsSource),
+  readJson(summarySource), review ? null : readJson(acceptance ? run + "/result.json" : `${evidence}/scenario-verification.json`), readJson(waferSource), readJson(invariantsSource),
 ])
-const verification = verifications.find(entry => entry.scenario === scenarioPath)
+async function replayEvidence() {
+  const hash = createHash("sha256")
+  let journalBytes = 0
+  for await (const chunk of await openJournal()) {
+    hash.update(chunk)
+    journalBytes += chunk.length
+  }
+  return { journalBytes, jsonlSha256: hash.digest("hex"), journalChainHash: summary.journalHash,
+    stateHash: summary.stateHash, checkpointHash: summary.checkpointHash, commits: summary.commitSequence,
+    invariantsPassed: invariants.passed }
+}
+const verification = review ? await replayEvidence() : acceptance ? {
+  ...verifications, jsonlSha256: verifications.journalSha256.toLowerCase(), journalChainHash: verifications.journalHash,
+  invariantsPassed: verifications.auditPassed,
+} : verifications.find(entry => entry.scenario === scenarioPath)
+if (acceptance && !review) {
+  for (const file of [summarySource, waferSource, invariantsSource]) {
+    const digest = createHash("sha256").update(await readFile(resolve(root, file))).digest("hex")
+    requireCondition(digest === verification.reportHashes[file.split("/").at(-1)].toLowerCase(), "Acceptance report changed")
+  }
+}
 requireCondition(verification?.invariantsPassed && summary.invariantsPassed && invariants.passed &&
   summary.stateHash === verification.stateHash && summary.checkpointHash === verification.checkpointHash &&
   summary.journalHash === verification.journalChainHash && summary.commitSequence === verification.commits &&
-  summary.nowMicroseconds === verification.nowMicroseconds && wafers.length === summary.waferCount &&
-  invariants.checkedFactBatches === verification.checkedFactBatches,
+  wafers.length === summary.waferCount && (acceptance ||
+    (summary.nowMicroseconds === verification.nowMicroseconds && invariants.checkedFactBatches === verification.checkedFactBatches)),
 "Acceptance artifacts do not describe the same verified Gate 3B run.")
 const state = await readJournal(verification)
 const visits = projectVisits(summary)
@@ -499,9 +613,9 @@ const transportObjects = transports.map(order => object("transport", order.id, {
 const dataset = {
   schemaVersion: 1,
   scenario: {
-    id: "gate3b_reentrant_fab", name: "Integrated re-entrant fab",
+    id: review ? "production_replay" : "gate3b_reentrant_fab", name: review ? "Production replay" : "Integrated re-entrant fab",
     runId: verification.journalChainHash, phase: "Archived", status: summary.status,
-    timeMicroseconds: summary.nowMicroseconds, lastLotCompletionMicroseconds: summary.metrics.production.lastLotCompletionMicroseconds,
+    timeMicroseconds: summary.nowMicroseconds, lastLotCompletionMicroseconds: summary.metrics.production.lastLotCompletionMicroseconds ?? null,
     commitSequence: verification.commits, totalFacts: state.totalFacts, curatedFacts: state.events.length,
     source: journalSource, sha256: verification.jsonlSha256,
     stateHash: verification.stateHash, checkpointHash: verification.checkpointHash,
@@ -511,7 +625,7 @@ const dataset = {
     ...materialObjects(state, summary, wafers, visits), ...transportObjects,
   ],
   topology: state.topology, events: state.events, timeline: projectTimeline(state, visits, transports, wafers),
-  visits, dispatch: projectDispatch(summary), transports, metrics: projectMetrics(state, summary),
+  replay: state.replay, visits, dispatch: projectDispatch(summary), transports, metrics: projectMetrics(state, summary),
   verification: {
     passed: invariants.passed, checkedFactBatches: invariants.checkedFactBatches,
     observedProcessingCompletions: invariants.observedProcessingCompletions,
@@ -519,7 +633,16 @@ const dataset = {
     source: invariantsSource,
   },
 }
-const output = fileURLToPath(new URL("../public/studio/gate3b-integrated.json", import.meta.url))
+const output = review ? resolve(root, review, "projection/gate3b-integrated.json")
+  : acceptance ? resolve(root, "artifacts/gate3b-r/projection/gate3b-integrated.json")
+  : fileURLToPath(new URL("../public/studio/gate3b-integrated.json", import.meta.url))
 await mkdir(dirname(output), { recursive: true })
+const index = JSON.stringify({
+  runId: dataset.scenario.runId, commits: state.commits, observations: state.observations,
+  transactions: state.transactions, transitions: state.transitions,
+  replayHash: createHash("sha256").update(JSON.stringify(dataset.replay)).digest("hex"),
+})
+dataset.indexHash = createHash("sha256").update(index).digest("hex")
+await writeFile(resolve(dirname(output), "commit-index.gz"), gzipSync(index))
 await writeFile(output, `${JSON.stringify(dataset)}\n`, "utf8")
 console.log(`Projected ${dataset.objects.length} objects, ${dataset.events.length}/${state.totalFacts} facts, ${dataset.timeline.length} intervals.`)

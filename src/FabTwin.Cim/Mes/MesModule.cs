@@ -18,7 +18,8 @@ public sealed partial class MesModule(IMaterialTransitions material, IDispatchRe
     public const string ProductionHeldFact = "LotProductionHeld";
 
     public IReadOnlyDictionary<string, ICommandHandler> Handlers =>
-        new[] { MesCommands.Configure, MesCommands.Admit, MesCommands.Release, MesCommands.Hold,
+        new[] { MesCommands.Authorize, MesCommands.Verify, MesCommands.Configure, MesCommands.Admit, MesCommands.AdmitManual,
+            MesCommands.Release, MesCommands.Hold,
             MesCommands.ReleaseHold, MesCommands.Cancel, MesCommands.OpenVisit, MesCommands.Dispatch, MesCommands.Advance }
             .ToImmutableDictionary(type => type, _ => (ICommandHandler)this, StringComparer.Ordinal);
 
@@ -66,9 +67,9 @@ public sealed partial class MesModule(IMaterialTransitions material, IDispatchRe
             draft.Reject("MES is not configured.");
             return;
         }
-        if (command.Type == MesCommands.Admit)
+        if (command.Type is MesCommands.Admit or MesCommands.AdmitManual)
         {
-            Admit(state, CanonicalJson.Deserialize<LotDefinition>(command.Payload), view, draft);
+            Admit(state, CanonicalJson.Deserialize<LotDefinition>(command.Payload), view, draft, command.Type == MesCommands.Admit);
             return;
         }
         if (command.Type == MesCommands.OpenVisit)
@@ -96,6 +97,11 @@ public sealed partial class MesModule(IMaterialTransitions material, IDispatchRe
             return;
         }
 
+        if (command.Type is MesCommands.Authorize or MesCommands.Verify)
+        {
+            Recover(command, state, view, draft);
+            return;
+        }
         var action = CanonicalJson.Deserialize<LotAction>(command.Payload);
         if (state.Lots.SingleOrDefault(item => item.Definition.Id == action.LotId) is not { } lot ||
             (action.ExpectedVersion ?? command.ExpectedVersion) is { } expected && expected != lot.Version ||
@@ -147,6 +153,8 @@ public sealed partial class MesModule(IMaterialTransitions material, IDispatchRe
             throw new InvalidDataException("MES must be configured before applying lot facts.");
 
         var mes = CanonicalJson.Deserialize<MesState>(value);
+        if (fact.Type is Opened or Changed or Closed)
+            return state.Set(StateKey, Encode(ApplyRecovery(fact, mes)));
         if (fact.Type is VisitCreatedFact or VisitChangedFact or VisitCompletedFact)
             return state.Set(StateKey, Encode(ApplyVisit(fact, mes)));
         if (fact.Type is DispatchDecisionFact or DispatchWaitingFact)
@@ -188,7 +196,7 @@ public sealed partial class MesModule(IMaterialTransitions material, IDispatchRe
         return state.Set(StateKey, Encode(mes with { Lots = lots }));
     }
 
-    private void Admit(MesState state, LotDefinition definition, IReadView view, ITransitionDraft draft)
+    private void Admit(MesState state, LotDefinition definition, IReadView view, ITransitionDraft draft, bool automaticRelease)
     {
         var route = RouteFor(state, definition);
         var ledger = material.Read(view);
@@ -209,7 +217,21 @@ public sealed partial class MesModule(IMaterialTransitions material, IDispatchRe
         }
 
         var normalized = definition with { Wafers = [.. definition.Wafers.OrderBy(item => item.Value, StringComparer.Ordinal)] };
-        Publish(draft, AdmittedFact, definition.Id, new ProductionLot(normalized, carrier.Location, LotState.Created, 1));
+        var expected = definition.ExpectedSlots ?? ledger.ReadSlotMap(definition.Carrier)!.Occupied;
+        if (expected.IsDefaultOrEmpty || expected.Any(entry => entry.Slot < 1 || entry.Slot > carrier.Capacity) ||
+            expected.DistinctBy(entry => entry.Slot).Count() != expected.Length ||
+            !SameMembers(definition.Wafers, [.. expected.Select(entry => entry.Wafer)]))
+        {
+            draft.Reject("Invalid carrier manifest slot or wafer membership.");
+            return;
+        }
+        var manifest = new CarrierManifest(definition.Id, definition.Carrier, [.. expected.OrderBy(entry => entry.Slot)],
+            1, view.Now, definition.ExpectedSlots is null ? "AdmissionSnapshot" : "Scenario",
+            $"manifest/{definition.Id}/1", true);
+        Publish(draft, AdmittedFact, definition.Id, new ProductionLot(normalized, carrier.Location, LotState.Created, 1)
+            { Manifest = manifest });
+        if (!automaticRelease)
+            return;
         SimTime release = definition.ReleaseTime < view.Now ? view.Now : definition.ReleaseTime;
         string id = FormattableString.Invariant($"mes-release/{definition.Id.Length}/{definition.Id}");
         draft.ScheduleAt(new(id, MesCommands.Release, 1, definition.Id, "mes", release, EventPhase.Availability,

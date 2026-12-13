@@ -16,7 +16,8 @@ public sealed partial class MaterialModule : FabTwin.Contracts.Logistics.IFleetM
 
     public MaterialModule()
     {
-        Handlers = ImmutableDictionary<string, ICommandHandler>.Empty.Add(SeedCommand, new SeedHandler());
+        Handlers = ImmutableDictionary<string, ICommandHandler>.Empty.Add(SeedCommand, new SeedHandler())
+            .Add(AdmitCommand, new AdmissionHandler(this));
     }
 
     public IReadOnlyDictionary<string, ICommandHandler> Handlers { get; }
@@ -79,6 +80,18 @@ public sealed partial class MaterialModule : FabTwin.Contracts.Logistics.IFleetM
                 if (current is null)
                     throw new InvalidDataException("Material must be initialized before transporting carriers.");
                 material = ApplyCarrierFact(fact, ReadMaterial(current));
+                break;
+            case AdmissionFact:
+                if (current is null)
+                    throw new InvalidDataException("External admission requires an initialized factory.");
+                material = ReadMaterial(current);
+                var receipt = CanonicalJson.Deserialize<ExternalAdmission>(fact.Payload);
+                EnsureValid(AdmissionError(material, receipt));
+                material = material with
+                {
+                    Carriers = material.Carriers.Add(receipt.Carrier),
+                    Wafers = material.Wafers.AddRange(receipt.Wafers)
+                };
                 break;
             default:
                 throw new InvalidDataException($"Unknown material fact '{fact.Type}'.");

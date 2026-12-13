@@ -3,11 +3,11 @@ using FabTwin.Contracts.Gate2;
 
 namespace FabTwin.Amhs;
 
-internal static class FleetTopology
+public static class FleetTopology
 {
     internal static string? Validate(FleetDefinition topology)
     {
-        if (topology.Nodes.IsDefaultOrEmpty || topology.Segments.IsDefaultOrEmpty ||
+        if (!Enum.IsDefined(topology.Routing) || topology.Nodes.IsDefaultOrEmpty || topology.Segments.IsDefaultOrEmpty ||
             topology.Vehicles.IsDefaultOrEmpty || topology.Zones.IsDefault || topology.Endpoints.IsDefaultOrEmpty ||
             topology.Nodes.Any(item => item is null || item.Capacity <= 0) ||
             topology.Segments.Any(item => item is null || item.Capacity <= 0 || item.Duration.Microseconds <= 0) ||
@@ -57,7 +57,7 @@ internal static class FleetTopology
         return null;
     }
 
-    internal static ImmutableArray<TrackSegment> Route(FleetDefinition topology, string from, string to)
+    public static ImmutableArray<TrackSegment> Route(FleetDefinition topology, string from, string to)
     {
         if (from == to)
             return [];
@@ -75,18 +75,24 @@ internal static class FleetTopology
     private static Dictionary<string, TrackSegment> FindPredecessors(FleetDefinition topology, string start)
     {
         var predecessors = new Dictionary<string, TrackSegment>(StringComparer.Ordinal);
-        var queue = new Queue<string>();
-        var visited = new HashSet<string>(StringComparer.Ordinal) { start };
-        queue.Enqueue(start);
+        // Unit cost reproduces FIFO breadth-first discovery. Serial numbers break equal-cost ties.
+        var queue = new PriorityQueue<string, (long Cost, long Sequence)>();
+        var distance = new Dictionary<string, long>(StringComparer.Ordinal) { [start] = 0 };
+        long serial = 0;
+        queue.Enqueue(start, (0, serial));
         var segments = topology.Segments.OrderBy(segment => segment.Id, StringComparer.Ordinal).ToLookup(segment => segment.From);
-        while (queue.TryDequeue(out var node))
+        while (queue.TryDequeue(out var node, out var priority))
         {
+            if (priority.Cost != distance[node]) continue;
             foreach (var segment in segments[node])
             {
-                if (!visited.Add(segment.To))
+                var weight = topology.Routing == RoutingPolicy.TravelDurationV1 ? segment.Duration.Microseconds : 1;
+                var cost = checked(priority.Cost + weight);
+                if (distance.TryGetValue(segment.To, out var known) && known <= cost)
                     continue;
-                predecessors.Add(segment.To, segment);
-                queue.Enqueue(segment.To);
+                distance[segment.To] = cost;
+                predecessors[segment.To] = segment;
+                queue.Enqueue(segment.To, (cost, ++serial));
             }
         }
         return predecessors;

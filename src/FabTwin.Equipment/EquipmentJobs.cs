@@ -12,6 +12,8 @@ public sealed record ProcessJob(string Id, CarrierId Carrier, string RecipeId, I
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ImmutableArray<string>? ProcessingRuns { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableArray<WaferId>? Interrupted { get; init; }
 }
 public sealed record ControlJob(string Id, CarrierId Carrier, ImmutableArray<string> ProcessJobs, ControlJobStatus Status,
     string CreatedBy, string? StartedBy = null, string? Reason = null);
@@ -44,6 +46,7 @@ public sealed partial class EquipmentModule
             EquipmentServices.StartControlJob => StartControl(CanonicalJson.Deserialize<ControlJobRequest>(request.Payload)),
             EquipmentServices.AbortControlJob => AbortControl(CanonicalJson.Deserialize<ControlJobRequest>(request.Payload)),
             EquipmentServices.ReadControlJob => ReadControl(CanonicalJson.Deserialize<ControlJobRequest>(request.Payload)),
+            EquipmentServices.ReadProcessJob => ReadProcess(CanonicalJson.Deserialize<string>(request.Payload)),
             _ => null
         };
 
@@ -115,7 +118,14 @@ public sealed partial class EquipmentModule
             {
                 var chamber = equipment.Chambers.SingleOrDefault(item => item.Definition.Id == active.Chamber);
                 if (chamber?.Work is { } work && work.OperationId == active.Operation)
+                {
+                    if (_productionMode && work.Kind == ChamberWorkKind.Process)
+                    {
+                        var pj = ledger.ProcessJobs.Single(p => p.Id == control.ProcessJobs[active.ProcessIndex]);
+                        ledger = ledger with { ProcessJobs = ledger.ProcessJobs.Replace(pj, pj with { Interrupted = work.Wafers }) };
+                    }
                     AbortChamberWork(draft, request.Equipment, chamber);
+                }
             }
             var revised = EndJob(view, draft, request.Equipment, ledger, control, ControlJobStatus.Aborted, "Host abort.");
             return Accepted(revised, revised.ControlJobs.Single(item => item.Id == control.Id));
@@ -125,8 +135,13 @@ public sealed partial class EquipmentModule
             ledger.ControlJobs.SingleOrDefault(item => item.Id == job.JobId) is { } control
                 ? Accepted(ledger, control) : Reject("Unknown control job.");
 
+        EquipmentResponse ReadProcess(string id) =>
+            ledger.ProcessJobs.SingleOrDefault(item => item.Id == id) is { } process
+                ? new(request.RequestId, true, null, new EquipmentNotification(request.RequestId) { ProcessJob = ObserveProcess(process) })
+                : Reject("Unknown process job.");
+
         EquipmentResponse Accepted(EquipmentJobs state, ControlJob control) => new(request.RequestId, true, null,
-            new EquipmentNotification(request.RequestId, Job: ObserveJob(request.Equipment, state, control)));
+            new EquipmentNotification(request.RequestId, Job: ObserveJob(request.Equipment, state, control, view.Now)));
         EquipmentResponse Reject(string reason) => new(request.RequestId, false, reason);
     }
 
@@ -303,9 +318,10 @@ public sealed partial class EquipmentModule
     {
         ledger = ledger with { Revision = checked(ledger.Revision + 1) };
         Publish(draft, fact, equipment, ledger);
-        if (control is not null)
+        if (control is not null && (!_productionMode || control.Status != ControlJobStatus.Running ||
+            ledger.Active?.Version == 1))
         {
-            var observation = ObserveJob(equipment, ledger, control);
+            var observation = ObserveJob(equipment, ledger, control, view.Now);
             var id = FormattableString.Invariant($"job/{equipment.Value.Length}/{equipment.Value}/{ledger.Revision}");
             _reportPublisher?.StageReport(view, draft, new EquipmentNotification(id, Job: observation));
         }
@@ -326,13 +342,22 @@ public sealed partial class EquipmentModule
         }, JobChangedFact, updated);
     }
 
-    private static JobObservation ObserveJob(EquipmentId equipment, EquipmentJobs ledger, ControlJob job) =>
-        new(equipment, job.Id, job.Status, job.Carrier, [.. job.ProcessJobs.Select(id =>
+    private ProcessJobObservation ObserveProcess(ProcessJob process) =>
+        new(process.Id, process.Status, process.Carrier, process.RecipeId,
+            [.. process.Material.Select(item => item.Wafer)], process.Processed)
         {
-            var process = ledger.ProcessJobs.Single(item => item.Id == id);
-            return new ProcessJobObservation(process.Id, process.Status, process.Carrier, process.RecipeId,
-                [.. process.Material.Select(item => item.Wafer)], process.Processed);
-        })], job.Reason, ledger.Revision);
+            ProcessingRuns = process.ProcessingRuns,
+            Interrupted = process.Interrupted,
+            CreatedBy = _productionMode ? process.CreatedBy : null
+        };
+
+    private JobObservation ObserveJob(EquipmentId equipment, EquipmentJobs ledger, ControlJob job, SimTime now) =>
+        new(equipment, job.Id, job.Status, job.Carrier,
+            [.. job.ProcessJobs.Select(id => ObserveProcess(ledger.ProcessJobs.Single(item => item.Id == id)))],
+            job.Reason, ledger.Revision)
+        {
+            Source = _productionMode ? new(job.CreatedBy, job.StartedBy, now) : null
+        };
 
     private static void AbortChamberWork(ITransitionDraft draft, EquipmentId equipment, ChamberState chamber) =>
         PublishChamber(draft, JobWorkAbortedFact, equipment, chamber with

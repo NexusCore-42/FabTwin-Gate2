@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace FabTwin.Contracts;
 
@@ -76,4 +78,9 @@ public sealed record SimulationCheckpoint(
 }
 
 public sealed record JournalPosition(long CommitSequence, string Hash);
-public sealed record StoredSnapshot(SimulationCheckpoint Checkpoint, JournalPosition Position);
+public sealed record StoredSnapshot(SimulationCheckpoint Checkpoint, JournalPosition Position)
+{
+    // Optional experiment metadata is covered by the snapshot hash, outside domain state.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? ExperimentState { get; init; }
+}

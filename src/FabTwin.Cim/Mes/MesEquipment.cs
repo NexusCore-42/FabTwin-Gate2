@@ -6,16 +6,18 @@ using FabTwin.Contracts.Gate2;
 
 namespace FabTwin.Cim.Mes;
 
-public enum ProductionReceiptState { Pending, Accepted, Rejected, TimedOut }
+public enum ProductionReceiptState { Pending, Accepted, Rejected, TimedOut, Reconciled }
 public sealed record ProductionReceipt(EquipmentRequest Request, ProductionReceiptState Status, EquipmentResponse? Response);
 public sealed record ProductionJobEvidence(EquipmentId Equipment, string ControlJobId, CarrierId Carrier, ControlJobStatus ControlState,
-    long Version, ProcessJobObservation ProcessJob, ImmutableArray<string> Runs, string? Failure);
+    long Version, ProcessJobObservation ProcessJob, ImmutableArray<string> Runs, string? Failure, JobSource? Source = null);
 
 public interface IProductionHost : IDispatchResources
 {
     bool LinkConfigured(IReadView view);
     void Send(IReadView view, ITransitionDraft draft, EquipmentRequest request, string correlation);
     ProductionReceipt? ReadReceipt(IReadView view, string requestId);
+    string? CompletionFailure(IReadView view, string requestId) => null;
+    CarrierObservation? ReadCarrier(IReadView view, EquipmentId equipment, LoadPortId port) => null;
     ProductionJobEvidence? ReadJob(IReadView view, EquipmentId equipment, string controlJob, string processJob);
     bool CanUnload(IReadView view, EquipmentId equipment, LoadPortId port, CarrierId carrier);
 }
@@ -35,7 +37,7 @@ public sealed partial class MesModule
             if (order.Status != TransportOrderStatus.Completed)
                 return null;
             if (!ValidDelivery(visit, lot, ledger, order, lot.Home) || !HasAllWafers(lot, ledger) ||
-                AuthoritativeJob(visit, view, host) is not { } finished || JobError(state, lot, visit, finished) is not null)
+                ObservedJob(visit, view, host) is not { } finished || JobError(state, lot, visit, finished) is not null)
                 return Hold("Cannot settle the visit without the completed device job and actual delivery of all wafers.");
             return Step(VisitAction.Settle);
         }
@@ -57,8 +59,12 @@ public sealed partial class MesModule
         }
         if (visit.Status == VisitState.Processing)
         {
-            if (AuthoritativeJob(visit, view, host) is not { } job)
-                return Hold("The device has no authoritative job for the current visit.");
+            if (visit.HostRequestId is { } id && host.CompletionFailure(view, id) is { } reason &&
+                state.RecoveryCases?.Any(c => c.VisitId == visit.Id && c.Status == CaseStatus.Closed &&
+                    c.AllowedAction == "QueryOriginalJob") != true)
+                return Hold(reason);
+            if (ObservedJob(visit, view, host) is not { } job)
+                return null;
             if (job.ControlState is ControlJobStatus.Failed or ControlJobStatus.Aborted ||
                 job.ProcessJob.Status is ProcessJobStatus.Failed or ProcessJobStatus.Aborted)
                 return Hold(job.Failure ?? "The device job terminated without complete processing.");
@@ -73,6 +79,15 @@ public sealed partial class MesModule
             return Hold("The EAP request could not be established.");
         if (receipt.Status == ProductionReceiptState.Pending)
             return null;
+        if (receipt.Status == ProductionReceiptState.TimedOut && IsCarrierStage(visit.Status) &&
+            state.RecoveryCases?.LastOrDefault(c => c.VisitId == visit.Id && c.InterruptedAt == visit.Status &&
+                c.Status == CaseStatus.Closed && c.AllowedAction == CarrierQuery) is { } proof)
+            return CarrierProof(host, view, proof, visit, lot, ledger) == proof.EvidenceVersion && proof.EvidenceVersion > 0
+                ? Step(VisitAction.StepHost) : Hold("The carrier readback became stale before the visit could advance.");
+        if (receipt.Status == ProductionReceiptState.Reconciled && receipt.Request.Equipment == visit.Equipment &&
+            receipt.Request.Service == ExpectedService(visit.Status) && receipt.Request.RequestId == visit.HostRequestId &&
+            visit.Status is VisitState.CreatingProcessJob or VisitState.CreatingControlJob or VisitState.StartingJob)
+            return Step(VisitAction.StepHost);
         if (receipt.Status != ProductionReceiptState.Accepted || receipt.Request.Equipment != visit.Equipment ||
             receipt.Request.Service != ExpectedService(visit.Status) || receipt.Response is not { Accepted: true } response ||
             response.RequestId != visit.HostRequestId)
@@ -105,7 +120,7 @@ public sealed partial class MesModule
         if (action == VisitAction.Settle)
         {
             var order = orders.Orders.Single(item => item.OrderId == visit.OutboundOrderId);
-            var job = AuthoritativeJob(visit, view, host)!;
+            var job = ObservedJob(visit, view, host)!;
             var proof = new VisitCompletion(visit.Id, job.Equipment, job.Carrier, job.ProcessJob.RecipeId,
                 job.ProcessJob.JobId, job.ControlJobId, order.OrderId, order.ExecutionId!, job.Version, order.Version, lot.Home,
                 job.ProcessJob.Processed, job.Runs);
@@ -119,8 +134,14 @@ public sealed partial class MesModule
                 Send(VisitState.VerifyingIdentity, EquipmentServices.VerifyCarrier, new VerifyCarrierId(port, carrier));
                 break;
             case VisitState.VerifyingIdentity:
-                var occupied = ledger.ReadSlotMap(carrier)!.Occupied.Select(item => item.Slot).ToImmutableArray();
-                Send(VisitState.VerifyingSlots, EquipmentServices.VerifySlots, new VerifySlotMap(port, occupied));
+                if (lot.Manifest is not { Valid: true } manifest || manifest.Carrier != carrier || manifest.LotId != lot.Definition.Id)
+                {
+                    draft.Reject("A valid frozen MES carrier manifest is required.");
+                    return;
+                }
+                Send(VisitState.VerifyingSlots, EquipmentServices.VerifySlots,
+                    new VerifySlotMap(port, [.. manifest.Assignments.Select(item => item.Slot)])
+                    { ExpectedIdentities = manifest.Assignments });
                 break;
             case VisitState.VerifyingSlots:
                 Send(VisitState.EnablingAccess, EquipmentServices.CarrierAccess, new SetCarrierAccess(port, true));
@@ -157,7 +178,7 @@ public sealed partial class MesModule
         }
     }
 
-    private static ProductionJobEvidence? AuthoritativeJob(OperationVisit visit, IReadView view, IProductionHost host) =>
+    private static ProductionJobEvidence? ObservedJob(OperationVisit visit, IReadView view, IProductionHost host) =>
         visit.Equipment is { } equipment && visit.ControlJobId is { } control && visit.ProcessJobId is { } process
             ? host.ReadJob(view, equipment, control, process) : null;
 
@@ -169,6 +190,10 @@ public sealed partial class MesModule
             job.Equipment != visit.Equipment || job.Carrier != lot.Definition.Carrier || process.Carrier != lot.Definition.Carrier ||
             job.ControlJobId != visit.ControlJobId || process.JobId != visit.ProcessJobId || process.RecipeId != recipe ||
             job.Version <= 0 || job.Failure is not null || !SameMembers(lot.Definition.Wafers, process.Wafers) ||
+            process.CreatedBy != $"host/{visit.Id}/{VisitState.CreatingProcessJob}" ||
+            job.Source?.CreatedBy != $"host/{visit.Id}/{VisitState.CreatingControlJob}" ||
+            job.Source.StartedBy != $"host/{visit.Id}/{VisitState.StartingJob}" ||
+            job.Runs.Length != lot.Definition.Wafers.Length ||
             !SameMembers(lot.Definition.Wafers, process.Processed) || job.Runs.IsDefaultOrEmpty ||
             job.Runs.Distinct(StringComparer.Ordinal).Count() != job.Runs.Length)
             return "Device job completion does not identify all required wafers and the selected recipe.";

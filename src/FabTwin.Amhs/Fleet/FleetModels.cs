@@ -20,7 +20,13 @@ public sealed record TrackSegment(string Id, string From, string To, SimDuration
 public sealed record ControlZone(string Id, int Capacity);
 
 public sealed record FleetDefinition(ImmutableArray<FleetVehicleDefinition> Vehicles, ImmutableArray<TrackNode> Nodes,
-    ImmutableArray<TrackSegment> Segments, ImmutableArray<ControlZone> Zones, ImmutableArray<TransportEndpoint> Endpoints);
+    ImmutableArray<TrackSegment> Segments, ImmutableArray<ControlZone> Zones, ImmutableArray<TransportEndpoint> Endpoints)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public RoutingPolicy Routing { get; init; }
+}
+
+public enum RoutingPolicy { BreadthFirstV1, TravelDurationV1 }
 
 public sealed record FleetVehicle(string Id, string? Node, string? Segment, FleetHealth Health, FleetMotion Motion,
     string? ExecutionId, long Version, SimTime WaitingSince, TrafficPermit? Permit = null);

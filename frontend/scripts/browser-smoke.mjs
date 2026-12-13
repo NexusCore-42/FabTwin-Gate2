@@ -1,32 +1,56 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { withBrowser } from './studio-browser.mjs'
+import { preview } from 'vite'
 
 const { values } = parseArgs({
   options: {
-    stage: { type: 'string', default: 'm2' },
-    url: { type: 'string', default: 'http://127.0.0.1:4173/' },
+    stage: { type: 'string', default: 'r8' },
+    url: { type: 'string' },
+    acceptance: { type: 'boolean' },
+    interruption: { type: 'string' },
     output: {
       type: 'string',
-      default: fileURLToPath(new URL('../../docs/engineering-ui/screenshots/', import.meta.url)),
+      default: fileURLToPath(new URL('../../artifacts/gate3b-r/browser/', import.meta.url)),
     },
   },
 })
 const { stage } = values
-assert.ok(['m1', 'm2'].includes(stage), 'Use --stage m1 or --stage m2.')
+assert.ok(['m1', 'm2', 'r8'].includes(stage), 'Use --stage m1, m2 or r8.')
 const output = resolve(values.output)
-const url = new URL('#/workspace', values.url).href
-const viewports = [{ width: 1440, height: 900 }, { width: 1920, height: 1080 }]
+const projection = values.interruption ? pathToFileURL(resolve(values.interruption) + '/')
+  : new URL('../../artifacts/gate3b-r/projection/', import.meta.url)
+const acceptancePlugin = {
+  name: 'acceptance-projection',
+  async configurePreviewServer(server) {
+    const files = new Map()
+    for (const name of ['gate3b-integrated.json', 'commit-index.gz'])
+      files.set('/studio/' + name, await readFile(new URL(name, projection)))
+    server.middlewares.use((req, res, next) => {
+      if (!files.has(req.url)) return next()
+      res.setHeader('Content-Type', req.url.endsWith('.gz') ? 'application/gzip' : 'application/json')
+      res.end(files.get(req.url))
+    })
+  },
+}
+const service = values.url ? null : await preview({
+  root: fileURLToPath(new URL('../', import.meta.url)),
+  plugins: values.acceptance || values.interruption ? [acceptancePlugin] : [],
+  preview: { host: '127.0.0.1', port: 4197, strictPort: true },
+})
+const url = new URL('#/workspace', values.url ?? service.resolvedUrls.local[0]).href
+const viewports = [{ width: 1440, height: 900 }, { width: 1920, height: 1080 }, {width:2560,height:1440}]
 const routes = ['workspace', 'simulation', 'design', 'amhs', 'process', 'rtd', 'verification', 'what-if', 'analysis', 'reports']
 const camera = '[aria-label="Camera view"]'
 const viewport = '[data-viewport]'
 const checks = []
 
+try {
 await mkdir(output, { recursive: true })
 for (const { width, height } of viewports) {
   const size = `${width}x${height}`
@@ -43,7 +67,7 @@ for (const { width, height } of viewports) {
       assert.match(await page.evaluate(() => document.body.innerText), /FabTwin\s+Digital Twin Studio/i)
       await page.waitFor(selector => !!document.querySelector(selector), viewport)
     })
-    if (stage === 'm2') {
+    if (stage !== 'm1') {
       await step(workspace, 'WebGL viewport renders the committed data scene', async () => {
         await page.waitFor(() => Number(document.querySelector('[data-scene-status="ready"] canvas')?.dataset.drawCalls) > 0)
         workspace.scene = await page.evaluate(() => {
@@ -68,6 +92,26 @@ for (const { width, height } of viewports) {
       }
     })
     await capture(page, workspace, `${stage}-workspace-${size}.png`)
+
+    if (values.interruption) {
+      await step(workspace, 'R1-18 · Chamber fault links to its recorded parent and wafer at commit 95', async () => {
+        await page.click('.replay-scrubber button','Evidence monitor')
+        await page.click('.pane-tabs button','Faults & recovery')
+        await page.click('[data-incident="fact/95/0"]')
+        await page.waitFor(() => document.querySelector('.incident-detail')?.innerText.includes('ChamberFaultRaised') &&
+          document.querySelector('[data-linked="fact/92/0"]')?.innerText.includes('Recorded parent'))
+        await capture(page, workspace, `incident-${size}.png`)
+        await page.click('[data-incident-wafer="wafer-a"]')
+        await page.waitFor(() => document.querySelector('[data-inspector-object="wafer-a"]') &&
+          document.querySelector('canvas')?.dataset.focusAnchor === 'etch-a/ch-a' &&
+          document.querySelector('[data-frame-time]')?.dataset.frameTime === '45' &&
+          document.querySelector('.replay-scrubber label input')?.value === '95')
+        await capture(page, workspace, `incident-wafer-${size}.png`)
+      })
+      workspace.console = [...page.consoleMessages]
+      assert.deepEqual(workspace.console.filter(m => m.severity === 'error'), [])
+      return
+    }
 
     await step(workspace, 'Search and equipment selection update the inspector', async () => {
       const search = '[aria-label="Search objects"]'
@@ -142,21 +186,29 @@ for (const { width, height } of viewports) {
           !!document.querySelector('[aria-label="Selected event evidence"]')
       }, selected)
     })
-    await step(workspace, 'Live play control exposes its unsupported state', async () => {
-      const control = await page.evaluate(() => {
-        const buttons = [...document.querySelectorAll('button')]
-        const button = buttons.find(item => /^play(?: simulation)?$/i.test(item.getAttribute('aria-label') ?? item.textContent.trim()))
-        if (!button) return null
-        const descriptionId = button.getAttribute('aria-describedby')
-        return {
-          disabled: button.disabled || button.getAttribute('aria-disabled') === 'true',
-          reason: button.title || button.parentElement?.title ||
-            (descriptionId && document.getElementById(descriptionId)?.innerText),
-        }
+    await step(workspace, 'Archive playback, pause, speed and rewind are independent of live control', async () => {
+      assert.ok(await page.evaluate(() => [...document.querySelectorAll('button')].some(b=>b.textContent==='Live run' && b.disabled && b.title)))
+      await page.click('[aria-label="Rewind to start"]')
+      await page.waitFor(() => document.querySelector('[data-frame-time]')?.dataset.frameTime === '0')
+      await page.click('[aria-label="Play replay"]')
+      await page.waitFor(() => Number(document.querySelector('[data-frame-time]')?.dataset.frameTime) > 5)
+      await page.click('[aria-label="Pause replay"]')
+      await page.waitFor(() => !!document.querySelector('[aria-label="Play replay"]'))
+      const position = () => page.evaluate(() => Number(document.querySelector('[data-frame-time]').dataset.frameTime))
+      const paused = await position()
+      await delay(300)
+      assert.equal(await position(), paused)
+      await page.evaluate(() => {
+        const control = document.querySelector('[aria-label="Replay speed"]')
+        control.value = '4'
+        control.dispatchEvent(new Event('change',{bubbles:true}))
       })
-      assert.ok(control?.disabled && control.reason, 'Play should be disabled with a visible tooltip or accessible explanation during M1/M2.')
+      await page.click('[aria-label="Play replay"]')
+      await page.waitFor(start => Number(document.querySelector('[data-frame-time]').dataset.frameTime) > start + 100, paused)
+      await page.click('[aria-label="Pause replay"]')
+      await page.click('[aria-label="Last commit"]')
     })
-    if (stage === 'm2') {
+    if (stage !== 'm1') {
       await step(workspace, 'Selecting a scene object updates the engineering inspector', async () => {
         await page.click('[aria-label="Select 3D object LITHO-01" i]')
         await page.waitFor(() => !!document.querySelector('[data-inspector-object="litho-01"]') &&
@@ -214,6 +266,41 @@ for (const { width, height } of viewports) {
         await page.waitFor(() => !!document.querySelector('[data-scene-status="ready"][data-fullscreen="false"]'))
       })
       await capture(page, workspace, `${stage}-litho-01-${size}.png`)
+      await step(workspace, 'Wafer history, same-time commits, physical anchor and transaction evidence', async () => {
+        await page.click('[aria-label="Reset camera"]')
+        for (const id of ['foup-1','foup-1-w01']) {
+          await page.click('[aria-label="Search objects"]')
+          await chord(page,'a','KeyA',2)
+          await page.command('Input.insertText', {text:id})
+          await selectObject(page,id)
+        }
+        await page.click('.trace-history summary')
+        const archive = await page.evaluate(async () => {
+          const data = await (await fetch('/studio/gate3b-integrated.json')).json()
+          const history = data.replay['foup-1-w01']
+          const entry = history.find(key => key.status === 'ChamberSlot')
+          const returned = history.find(key => key.sequence > entry.sequence && key.status === 'CarrierSlot')
+          return { run: data.scenario.runId, entry: entry.sequence, returned: returned.sequence }
+        })
+        workspace.archive = archive
+        await page.click('[data-transition="' + archive.entry + '"]')
+        await page.waitFor(() => document.querySelector('canvas')?.dataset.focusAnchor === 'clean-01/ch-a')
+        await page.click('[aria-label="Next commit"]')
+        await page.waitFor(() => document.querySelector('[data-inspector-object]').innerText.includes('Processing · R-CLEAN-A') &&
+          document.querySelector('[data-frame-time]').dataset.frameTime === '32')
+        await capture(page, workspace, `${stage}-wafer-${size}.png`)
+        await page.click('[aria-label="Previous commit"]')
+        await page.waitFor(() => !document.querySelector('[data-inspector-object]').innerText.includes('Processing · R-CLEAN-A'))
+        await page.click('.replay-scrubber button','Evidence monitor')
+        await page.waitFor(() => document.querySelector('.commit-evidence').innerText.includes('material.wafer-transfer-completed'))
+        await page.click('.pane-tabs button','Transactions')
+        await page.waitFor(() => !!document.querySelector('.commit-evidence details'))
+        await page.click('.pane-tabs button','Faults & recovery')
+        await page.waitFor(() => document.querySelector('.commit-evidence h1')?.innerText.includes('Faults'))
+        await page.click('.pane-tabs button','Back to view')
+        await page.click('[data-transition="' + archive.returned + '"]')
+        await page.waitFor(() => document.querySelector('canvas')?.dataset.focusAnchor === 'foup-1')
+      })
     }
     workspace.console = [...page.consoleMessages]
     assert.deepEqual(workspace.console.filter(message => message.severity === 'error'), [], 'Browser logged errors.')
@@ -222,6 +309,9 @@ for (const { width, height } of viewports) {
 
 await writeFile(join(output, `${stage}-browser-verification.json`), JSON.stringify({ stage, url, viewports: checks }, null, 2) + '\n')
 for (const entry of checks) console.log(`${stage} ${entry.size}: ${entry.checks.length} checks, ${entry.screenshots.length} screenshots, no console errors`)
+} finally {
+  await service?.close()
+}
 
 async function step(report, label, action) {
   try {

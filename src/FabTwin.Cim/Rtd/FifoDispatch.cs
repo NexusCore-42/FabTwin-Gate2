@@ -8,6 +8,16 @@ namespace FabTwin.Cim.Rtd;
 
 public sealed record ProductionTool(string Group, EquipmentId Equipment, LoadPortId Port);
 
+public interface IResourceAuthorityView
+{
+    string? Validate(DispatchCandidate proposal, string recipe, CarrierLocation source);
+}
+
+public interface IDispatchView : IReadView
+{
+    IResourceAuthorityView Authority { get; }
+}
+
 public interface IDispatchResources
 {
     string? Rejection(IReadView view, ProductionTool tool, string recipe, CarrierLocation source);
@@ -68,8 +78,14 @@ internal static class FifoDispatch
                         : resources.Rejection(view, tool, operation.RecipeId, lot.Home);
                 }
                 var candidate = new DispatchCandidate(lot.Definition.Id, visit.Id, operation.EquipmentGroup, tool.Equipment, tool.Port, reason);
+                // Repeated at commit against the ticket's state version. Only the authority can see private interlocks.
+                if (reason is null && resources is IProductionHost)
+                {
+                    var dispatch = view as IDispatchView ?? throw new InvalidOperationException("Missing production resource authority.");
+                    candidate = candidate with { Rejection = dispatch.Authority.Validate(candidate, operation.RecipeId, lot.Home) };
+                }
                 candidates.Add(candidate);
-                if (reason is null && selected is null)
+                if (candidate.Rejection is null && selected is null)
                     selected = candidate;
             }
         }

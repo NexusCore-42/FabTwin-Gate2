@@ -42,7 +42,7 @@ public sealed partial class MesModule
     {
         if (Read(view) is not { } state)
             return null;
-        if (ProposeVisitProgress(state, view) is { } progress)
+        if ((ProposeRecovery(state, view) ?? ProposeVisitProgress(state, view)) is { } progress)
             return progress;
         foreach (var lot in state.Lots.OrderBy(item => item.ReleasedAt).ThenBy(item => item.Definition.Id, StringComparer.Ordinal))
         {

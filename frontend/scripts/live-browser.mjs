@@ -1,0 +1,143 @@
+import {withBrowser} from './studio-browser.mjs'
+import {mkdir,writeFile} from 'node:fs/promises'
+import {setTimeout as wait} from 'node:timers/promises'
+import assert from 'node:assert/strict'
+const base='http://127.0.0.1:'+Number(process.argv[2]||7319)
+const root=process.argv[3] || 'artifacts/gate3c/browser/'+Date.now()
+for(const [width,height] of [[1440,900],[1920,1080],[2560,1440]]){
+ if(process.argv[4] && width!==Number(process.argv[4])) continue
+ const dir=root+'/'+width
+ await mkdir(dir,{recursive:true})
+ await withBrowser(width,height,async page=>{
+   const shots=[]
+   const click=async selector=>{
+     console.log(width,selector)
+     await page.waitFor(sel=>document.querySelector(sel)&&!document.querySelector(sel).disabled,selector)
+     await page.click(selector)
+     await wait(160)
+   }
+   const action=a=>click('[data-action="'+a+'"]')
+   const panel=p=>click('[data-panel="'+p+'"]')
+   const select=async id=>{
+     await page.evaluate(key=>{const d=document.querySelector('[data-object="'+key+'"]').closest('details');d.open=true},id)
+     await click('[data-object="'+id+'"]')
+   }
+   const change=async (sel,value)=>{
+     await page.waitFor(s=>document.querySelector(s)&&!document.querySelector(s).disabled,sel)
+     await page.evaluate((s,v)=>{
+       const e=document.querySelector(s)
+       Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e),'value').set.call(e,v)
+       e.dispatchEvent(new Event(e.tagName==='SELECT'?'change':'input',{bubbles:true}))
+     },sel,value)
+     await wait(230)
+   }
+   const snap=async name=>{
+     await wait(240)
+     const info=await page.evaluate(()=>({url:location.href,overflow:document.documentElement.scrollWidth>innerWidth,
+       ...document.querySelector('main').dataset,canvas:!!document.querySelector('canvas')}))
+     shots.push({name,...info})
+     await page.screenshot(dir+'/'+name+'.png')
+     assert.equal(info.overflow,false)
+   }
+   const state=async()=>page.evaluate(async()=>await(await fetch('/api/sessions/'+location.hash.slice(1))).json())
+   const status=s=>page.waitFor(v=>document.querySelector('main')?.dataset.status===v,s)
+   const create=async id=>{
+     await page.navigate(base+'/live')
+     await page.waitFor(()=>document.querySelector('#scenario')?.options.length>0)
+     await change('#scenario',id)
+     if(id==='manual') await snap('02-session')
+     await action('create-session')
+     await status('Ready')
+     await page.waitFor(()=>!!document.querySelector('canvas'))
+     await wait(500)
+   }
+   try{
+     await page.navigate(base+'/')
+     await page.waitFor(()=>document.body.innerText.includes('FabTwin'))
+     await snap('01-home')
+     await create('manual')
+     await snap('03-workspace')
+     await action('create-lot')
+     await change('#lot-id','LAB-001')
+     await snap('04-create-lot')
+     await action('submit-lot')
+     await page.waitFor(()=>!!document.querySelector('[data-object="LAB-001"]'))
+     await select('LAB-001')
+     await action('release-lot')
+     await change('#speed','0.5')
+     await action('start')
+     await page.waitFor(()=>Number(document.querySelector('main').dataset.time)>=6)
+     await action('pause')
+     await status('Paused')
+     const paused=await state()
+     await snap('05-transport')
+     assert.equal((await state()).commitSequence,paused.commitSequence)
+     await action('step')
+     assert.ok((await state()).commitSequence>paused.commitSequence)
+     await action('checkpoint')
+     await action('resume')
+     await page.waitFor(()=>Number(document.querySelector('main').dataset.time)>=34)
+     await action('pause')
+     await status('Paused')
+     await select('etch-a')
+     await snap('06-equipment')
+     await select('wafer-a')
+     await snap('07-wafer')
+     await select('lp-a')
+     await snap('08-slots')
+     await panel('jobs')
+     await snap('09-jobs')
+     await panel('communication')
+     await snap('10-communication')
+     await action('inject')
+     await change('#fault-type','chamber-fault')
+     await change('#fault-reason','Inspection stop')
+     await snap('11-injection')
+     await action('submit-fault')
+     await panel('faults')
+     await snap('12-incidents')
+     await select('etch-a')
+     await action('chamber-recover')
+     await panel('events')
+     await click('[data-history]')
+     await page.waitFor(()=>document.querySelector('main').dataset.mode==='Historical inspection')
+     await snap('13-history')
+     await action('return-live')
+     await action('showcase')
+     await snap('14-showcase')
+     await action('showcase')
+     const before=await state()
+     await page.command('Page.reload',{ignoreCache:true})
+     await status('Paused')
+     await page.waitFor(()=>!!document.querySelector('canvas'))
+     assert.equal((await state()).commitSequence,before.commitSequence)
+     await change('#speed','1')
+     await action('resume')
+     await status('Running')
+     await snap('15-running')
+     await status('Completed')
+     await snap('16-completed')
+     await action('archive')
+     await status('Archived')
+     await snap('17-archive')
+     await create('communication')
+     await change('#speed','max')
+     await action('start')
+     await status('Paused')
+     await panel('recovery')
+     await change('.ls-monitor [aria-label="Decision reason"]','Confirm job and carrier evidence')
+     await snap('18-recovery')
+     await click('.ls-monitor [data-action="authorize-recovery"]')
+     await action('resume')
+     await status('Completed')
+     assert.equal((await state()).state['cim/mes'].lots[0].status,'Completed')
+     assert.equal(page.consoleMessages.filter(m=>m.severity==='error').length,0)
+   }catch(error){
+     console.log(await page.evaluate(()=>document.body.innerText.slice(0,950)),page.consoleMessages.slice(-4))
+     await page.screenshot(dir+'/failure.png')
+     throw error
+   }finally{
+     await writeFile(dir+'/checks.json',JSON.stringify({shots,console:page.consoleMessages},null,2))
+   }
+ })
+}

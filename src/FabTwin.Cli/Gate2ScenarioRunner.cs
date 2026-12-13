@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using FabTwin.Amhs;
@@ -34,7 +35,16 @@ internal static partial class Gate2ScenarioRunner
     }
 
     private static ScenarioRun ExecuteModel(Gate2ScenarioConfiguration configuration, string modelVersion,
-        string scenarioHash, string journalPath, FleetDefinition? fleetDefinition = null, Gate3bScenarioConfiguration? production = null)
+        string scenarioHash, string journalPath, FleetDefinition? fleetDefinition = null)
+    {
+        using var session = CreateSession(configuration, modelVersion, scenarioHash, journalPath, fleetDefinition);
+        return session.Complete();
+    }
+
+    private static SimulationSession CreateSession(Gate2ScenarioConfiguration configuration, string modelVersion,
+        string scenarioHash, string journalPath, FleetDefinition? fleetDefinition = null,
+        Gate3bScenarioConfiguration? production = null, string? snapshotPath = null, FaultExperiment? experiment = null,
+        bool interactive = false)
     {
         var (handlers, reducer, planners) = CreateModel(configuration.RecipeCatalog, fleetDefinition is not null, production is not null);
         var commands = BuildCommands(configuration, fleetDefinition, production);
@@ -48,19 +58,55 @@ internal static partial class Gate2ScenarioRunner
             configuration.Seed, SimulationEngine.TimeUnit, configuration.MaxEventsPerTime, configuration.MaxDelta,
             modelVersion);
 
-        using var files = JsonlJournal.Create(journalPath, manifest);
-        var journal = new TrackingJournal(files);
-        var engine = new SimulationEngine(manifest, journal, handlers, reducer, dispatchPlanners: planners);
-        foreach (var command in commands)
-            engine.Submit(command);
-        engine.RunUntil(new SimTime(configuration.UntilMicroseconds));
-        return new ScenarioRun(engine.GetCheckpoint(), journal.Position, journal.Diagnostics);
+        var diagnostics = new RunDiagnostics();
+        StoredSnapshot? snapshot = null;
+        if (snapshotPath is not null)
+        {
+            snapshot = new JsonSnapshotStore(snapshotPath).Load();
+            var log = JsonlJournal.Read(journalPath);
+            if (log.HasIncompleteTail || log.Manifest != manifest || snapshot.Position != log.Position ||
+                (experiment is null) != (snapshot.ExperimentState is null) ||
+                !log.Entries.Take(commands.Length).Where(e => e.Record.Kind == CommitKind.Input).Select(e => CanonicalJson.Hash(e.Record.Input))
+                    .SequenceEqual(commands.Select(c => CanonicalJson.Hash(c))))
+                throw new InvalidDataException("Production checkpoint scenario, input stream or journal boundary mismatch.");
+            var history = log.Entries.Skip(commands.Length).Select(entry => entry.Record);
+            if (experiment is not null)
+                experiment.Restore(history, snapshot);
+            else if (history.Any(record => record.Kind == CommitKind.Input &&
+                (!interactive || record.Input?.CommandId.StartsWith("live/", StringComparison.Ordinal) != true)))
+                throw new InvalidDataException("Unexpected external input after production initialization.");
+            var prefix = SimulationReplay.Restore(null, log.Entries.Select(e => e.Record), reducer,
+                (record, _) => diagnostics.Observe(record));
+            if (CanonicalJson.Hash(prefix) != CanonicalJson.Hash(snapshot.Checkpoint))
+                throw new InvalidDataException("Production checkpoint differs from its committed journal prefix.");
+        }
+        var files = snapshot is null ? JsonlJournal.Create(journalPath, manifest)
+            : JsonlJournal.OpenForAppend(journalPath, snapshot.Position, rejectIncompleteTail: true);
+        try
+        {
+            var journal = new TrackingJournal(files, diagnostics);
+            var engine = new SimulationEngine(manifest, journal, handlers, reducer, snapshot?.Checkpoint, planners);
+            if (snapshot is null)
+                foreach (var command in commands)
+                    engine.Submit(command);
+            return new SimulationSession(engine, files, diagnostics, new SimTime(configuration.UntilMicroseconds));
+        }
+        catch
+        {
+            files.Dispose();
+            throw;
+        }
     }
 
     private static ScenarioRun ReplayModel(string journalPath, string modelVersion, bool fleetMode = false,
-        Action<CommitRecord, SimulationState>? onCommit = null, bool productionMode = false)
+        Action<CommitRecord, SimulationState>? onCommit = null, bool productionMode = false,
+        Stopwatch? readTimer = null)
     {
+        readTimer?.Start();
         var journal = JsonlJournal.Read(journalPath);
+        readTimer?.Stop();
+        if (productionMode && journal.HasIncompleteTail)
+            throw new InvalidDataException("The production journal has an incomplete tail.");
         if (journal.Manifest.ModelVersion != modelVersion ||
             journal.Manifest.SchemaVersion != SimulationEngine.SchemaVersion ||
             journal.Manifest.KernelVersion != SimulationEngine.KernelVersion ||
@@ -100,10 +146,15 @@ internal static partial class Gate2ScenarioRunner
             handlers.AddRange(mcs.Handlers);
             if (productionMode)
             {
-                var mes = new MesModule(material, new Gate3bDispatchResources(equipment));
-                handlers.AddRange(mes.Handlers);
+                var mes = new MesModule(material, new Gate3bDispatchResources());
+                var host = new ProductionHostBoundary(mes);
+                foreach (var type in mes.Handlers.Keys)
+                    handlers.Add(type, host);
+                foreach (var type in handlers.Keys.ToArray())
+                    handlers[type] = new LiveFaultRules.Observe(handlers[type]);
+                handlers.Add(LiveFaultRules.Arm, new LiveFaultRules());
                 return (handlers.ToImmutable(), new ScenarioReducer(material, new EquipmentReducer(), fleet, eap, "fleet", mcs, mes),
-                    [mcs, mes, fleet]);
+                    [mcs, host, fleet]);
             }
             return (handlers.ToImmutable(), new ScenarioReducer(material, new EquipmentReducer(), fleet, eap, "fleet", mcs),
                 [mcs, fleet]);
@@ -137,10 +188,11 @@ internal static partial class Gate2ScenarioRunner
 
         foreach (var command in configuration.Commands)
         {
-            if (command.Type is MaterialModule.SeedCommand or EquipmentCommands.Configure or AmhsCommands.Configure or
+            if (command.Type is MaterialModule.SeedCommand or MaterialModule.AdmitCommand or LiveFaultRules.Arm or EquipmentCommands.Configure or AmhsCommands.Configure or
                 EquipmentCommands.Finish or EquipmentCommands.CompleteTransfer or "equipment.advance-job" or "amhs.advance" or "amhs.timeout" or
                 "equipment.batch.evaluate" or "equipment.metrology.finish" ||
-                command.Type.StartsWith("eap.", StringComparison.Ordinal) && command.Type != EapModule.Send ||
+                command.Type.StartsWith("eap.", StringComparison.Ordinal) && command.Type != EapModule.Send &&
+                    !(production != null && command.Type == EapModule.ArmFault) ||
                 command.Type.StartsWith("fleet.", StringComparison.Ordinal) && !IsExternalFleetCommand(command.Type) ||
                 command.Type.StartsWith("mcs.", StringComparison.Ordinal) && !IsExternalMcsCommand(command.Type) ||
                 command.Type.StartsWith("mes.", StringComparison.Ordinal) &&
@@ -221,27 +273,28 @@ internal static partial class Gate2ScenarioRunner
         return status == "completed" ? 0 : 4;
     }
 
-    private sealed class TrackingJournal(ICommitJournal journal) : ICommitJournal
+    private sealed class TrackingJournal(ICommitJournal journal, RunDiagnostics diagnostics) : ICommitJournal
     {
         public JournalPosition Position => journal.Position;
-        public RunDiagnostics Diagnostics { get; } = new();
 
         public JournalPosition Append(CommitRecord record)
         {
             var position = journal.Append(record);
-            Diagnostics.Observe(record);
+            diagnostics.Observe(record);
             return position;
         }
     }
 
     private sealed class RunDiagnostics
     {
+        public CommitRecord? LastCommit { get; private set; }
         public long RejectedCommands { get; private set; }
         public long RejectedInitializationCommands { get; private set; }
         public long E84RecoveryEvents { get; private set; }
 
         public void Observe(CommitRecord record)
         {
+            LastCommit = record;
             E84RecoveryEvents += record.Facts.Count(fact => fact.Module == "amhs" && fact.Type == AmhsModule.RecoveryRequiredFact);
             if (record.Kind != CommitKind.Execution || record.Outcome != CommitOutcome.Rejected ||
                 record.Trigger?.Command is not { CausationId: null } command)
@@ -271,6 +324,7 @@ internal static partial class Gate2ScenarioRunner
             "equipment" => equipment.Apply(fact, state),
             "mcs" when mcs is not null => mcs.Apply(fact, state),
             "mes" when mes is not null => mes.Apply(fact, state),
+            "engineering" when mes is not null => LiveFaultRules.Apply(fact, state),
             _ when fact.Module == transportModule => amhs.Apply(fact, state),
             "eap" => eap.Apply(fact, state),
             _ => throw new InvalidDataException($"The scenario reducer cannot apply '{fact.Module}' facts.")

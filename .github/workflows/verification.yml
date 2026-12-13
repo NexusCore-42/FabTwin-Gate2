@@ -1,0 +1,68 @@
+name: FabTwin verification
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Run full six-lot acceptance
+        required: false
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  fast:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: dotnet build
+      - run: dotnet test --no-build --filter "FullyQualifiedName!~Integration|FullyQualifiedName~ProductionPlanningDoesNotDepend|FullyQualifiedName~EachWaferIsProcessed"
+      - run: npm --prefix frontend ci
+      - run: npm --prefix frontend run build
+      - run: npm --prefix frontend test
+  integration:
+    needs: fast
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: dotnet test --filter "FullyQualifiedName~Integration"
+      - run: npm --prefix frontend ci
+      - run: node frontend/scripts/project-gate3b.mjs
+      - run: npm --prefix frontend test
+      - run: npm --prefix frontend run build
+      - run: npm --prefix frontend run test:browser
+  full:
+    if: github.event_name == 'workflow_dispatch' && inputs.full
+    env:
+      FABTWIN_ACCEPTANCE_DIR: artifacts/gate3b-r/ci-full
+    needs: integration
+    runs-on: windows-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: dotnet build -c Release
+      - run: ./scripts/Invoke-ProductionExperiment.ps1 -Cli src/FabTwin.Cli/bin/Release/net10.0/FabTwin.Cli.dll -Scenario scenarios/acceptance/gate3b_reentrant_fab.yaml -OutputDirectory artifacts/gate3b-r/ci-full -Replications 2 -PauseAt 33 -VerifyIntegrated
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm --prefix frontend ci
+      - run: npm --prefix frontend run build
+      - run: node frontend/scripts/project-gate3b.mjs --acceptance
+      - run: node scripts/verify-production-projection.mjs
+      - run: npm --prefix frontend run test:browser -- --acceptance --output ../artifacts/gate3b-r/browser/ci

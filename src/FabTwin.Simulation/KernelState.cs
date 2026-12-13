@@ -48,6 +48,7 @@ internal sealed class KernelState
     }
 
     public SimulationCheckpoint Metadata => _metadata;
+    public int PendingCount => _pending.Count;
 
     public SimulationCheckpoint Snapshot() => _metadata with
     {

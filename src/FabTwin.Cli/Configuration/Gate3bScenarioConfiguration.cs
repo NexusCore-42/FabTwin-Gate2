@@ -106,7 +106,7 @@ public sealed partial record Gate2ScenarioConfiguration
 
     private static LotDefinition ParseLot(Row row)
     {
-        CheckFields(row, "id", "product", "route", "revision", "priority", "releaseMicroseconds", "dueMicroseconds", "carrier", "wafers");
+        CheckFields(row, "id", "product", "route", "revision", "priority", "releaseMicroseconds", "dueMicroseconds", "carrier", "wafers", "expectedSlots");
         var priority = ReadNonnegativeInt64(Required(row.Fields, "priority", row.Line), "priority");
         if (priority > int.MaxValue)
             throw new ScenarioConfigurationException("A lot priority must fit in 32 bits.", row.Line);
@@ -115,9 +115,18 @@ public sealed partial record Gate2ScenarioConfiguration
             ? new SimTime(ReadNonnegativeInt64(field, "dueMicroseconds")) : (SimTime?)null;
         var wafers = Flow<ImmutableArray<string>>(row, "wafers");
         EnsureUnique(wafers, "lot wafer");
+        ImmutableArray<SlotMapEntry>? assignments = null;
+        if (row.Fields.ContainsKey("expectedSlots"))
+        {
+            var slots = Flow<ImmutableArray<int>>(row, "expectedSlots");
+            if (slots.IsDefaultOrEmpty || slots.Length != wafers.Length || slots.Any(slot => slot < 1) ||
+                slots.Distinct().Count() != slots.Length)
+                throw new ScenarioConfigurationException("Expected one unique positive slot per wafer.", row.Line);
+            assignments = [.. wafers.Select((id, index) => new SlotMapEntry(slots[index], new WaferId(id))).OrderBy(item => item.Slot)];
+        }
         return new LotDefinition(Text(row, "id"), Text(row, "product"), Text(row, "route"), PositiveInt(row, "revision"),
             (int)priority, new SimTime(release), new CarrierId(Text(row, "carrier")),
-            [.. wafers.Order(StringComparer.Ordinal).Select(wafer => new WaferId(wafer))], due);
+            [.. wafers.Order(StringComparer.Ordinal).Select(wafer => new WaferId(wafer))], due) { ExpectedSlots = assignments };
     }
 
     private static ProductionTransportSettings ParseTransportSettings(Row row)

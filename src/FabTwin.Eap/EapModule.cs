@@ -5,7 +5,7 @@ using FabTwin.Contracts.Gate2;
 
 namespace FabTwin.Eap;
 
-public sealed class EapModule(IEquipmentCommunicationEndpoint equipment) : ICommandHandler, IStateReducer
+public sealed partial class EapModule(IEquipmentCommunicationEndpoint equipment) : ICommandHandler, IStateReducer
 {
     public const string StateKey = "eap/host";
     public const string Configure = "eap.configure";
@@ -21,7 +21,7 @@ public sealed class EapModule(IEquipmentCommunicationEndpoint equipment) : IComm
     private const string ReportFact = "HostReportReceived";
 
     public IReadOnlyDictionary<string, ICommandHandler> Handlers =>
-        new[] { Configure, Send, Deliver, Receive, Timeout, Report }
+        new[] { Configure, Send, Deliver, Receive, Timeout, Report, Deadline, ArmFault }
             .ToImmutableDictionary(key => key, _ => (ICommandHandler)this, StringComparer.Ordinal);
 
     public static EapState? Read(IReadView view) => view.Get(StateKey) is { } value
@@ -33,7 +33,9 @@ public sealed class EapModule(IEquipmentCommunicationEndpoint equipment) : IComm
         if (command.Type == Configure)
         {
             var link = CanonicalJson.Deserialize<EapLink>(command.Payload);
-            if (state is not null || link.Timeout.Microseconds == 0)
+            if (state is not null || link.Timeout.Microseconds == 0 ||
+                link.CheckBudget is { } budget && (budget.MaximumAttempts < 1 ||
+                    budget.Interval.Microseconds < 1 || budget.Total.Microseconds < 1))
                 draft.Reject("A single host link with a positive timeout is required.");
             else
                 Publish(draft, ConfiguredFact, link);
@@ -45,6 +47,11 @@ public sealed class EapModule(IEquipmentCommunicationEndpoint equipment) : IComm
             return;
         }
 
+        if (command.Type == ArmFault)
+        {
+            SetFault(state, CanonicalJson.Deserialize<LiveLinkFault>(command.Payload), draft);
+            return;
+        }
         if (command.Type == Send)
         {
             var request = CanonicalJson.Deserialize<EquipmentRequest>(command.Payload);
@@ -54,9 +61,19 @@ public sealed class EapModule(IEquipmentCommunicationEndpoint equipment) : IComm
                 draft.Reject("Invalid or duplicate host request.");
                 return;
             }
-            Publish(draft, SentFact, new HostTransaction(request, HostRequestState.Pending, null));
-            Queue(draft, request.RequestId, "deliver", Deliver, state.Link.Delay, request);
-            Queue(draft, request.RequestId, "timeout", Timeout, state.Link.Timeout, request.RequestId, EventPhase.Availability);
+            StageRequest(draft, state.Link, request);
+            if (request.Service == EquipmentServices.StartControlJob)
+            {
+                // Legacy report-only loss scenarios explicitly opted into a 150 µs escalation.
+                // Unrelated faults (including an empty profile) must not start a watchdog.
+                var deadline = state.Link.FirstCheck;
+                if (deadline is null && state.Link.Faults?.DropCompletionFor is { } target &&
+                    request.Payload.TryGetProperty("jobId", out var jobId) && jobId.ValueKind == JsonValueKind.String &&
+                    jobId.GetString() == target)
+                    deadline = new SimDuration(150);
+                if (deadline is { } delay)
+                    Queue(draft, request.RequestId, "deadline", Deadline, delay, request.RequestId, EventPhase.Availability);
+            }
             return;
         }
         if (command.CausationId is null)
@@ -69,13 +86,27 @@ public sealed class EapModule(IEquipmentCommunicationEndpoint equipment) : IComm
         {
             case Deliver:
                 var delivered = CanonicalJson.Deserialize<EquipmentRequest>(command.Payload);
+                var perturbation = MatchFault(state.PendingFault, delivered, draft);
+                delivered = delivered with { ReaderFault = perturbation?.Mode switch
+                {
+                    "carrierMismatch" => ReaderDisturbance.IdMismatch,
+                    "carrierReadFailure" => ReaderDisturbance.Failed,
+                    "unknownObservation" => ReaderDisturbance.Unknown,
+                    "slotMismatch" => ReaderDisturbance.SlotMismatch,
+                    _ => null
+                }};
                 var reply = equipment.Exchange(delivered, view, draft);
                 if (reply.RequestId != delivered.RequestId)
                     throw new InvalidOperationException("Equipment response identity does not match the request.");
-                if (state.Link.DropResponseFor == delivered.RequestId)
+                var faults = state.Link.Faults;
+                if (state.Link.DropResponseFor == delivered.RequestId || perturbation?.Mode is "dropResponse" or "queryTimeout" ||
+                    (faults?.DropQueryResponses == true && IsReadback(delivered.Service)))
                     return;
-                Queue(draft, reply.RequestId, "response", Receive, state.Link.Delay, reply);
-                if (state.Link.DuplicateMessages)
+                var delay = faults?.DelayResponseFor == delivered.RequestId ? faults.ResponseDelay ?? state.Link.Delay : state.Link.Delay;
+                if (perturbation?.Mode == "delayResponse")
+                    delay = new SimDuration(perturbation.DelayUs);
+                Queue(draft, reply.RequestId, "response", Receive, delay, reply);
+                if (state.Link.DuplicateMessages || perturbation?.Mode == "duplicate")
                     Queue(draft, reply.RequestId, "response-duplicate", Receive, state.Link.Delay, reply);
                 break;
             case Receive:
@@ -85,10 +116,32 @@ public sealed class EapModule(IEquipmentCommunicationEndpoint equipment) : IComm
                 draft.Cancel(CommandId(response.RequestId, "timeout"));
                 var outcome = response.Accepted ? HostRequestState.Accepted : HostRequestState.Rejected;
                 Publish(draft, ResponseFact, pending with { State = outcome, Response = response });
+                ResolveQuery(state, pending.Request, response, view, draft);
                 break;
             case Timeout:
                 if (FindPending(state, CanonicalJson.Deserialize<string>(command.Payload)) is { } timedOut)
+                {
                     Publish(draft, TimeoutFact, timedOut with { State = HostRequestState.TimedOut });
+                    ResolveQuery(state, timedOut.Request, null, view, draft);
+                    if (timedOut.Request.Service is EquipmentServices.CreateProcessJob or EquipmentServices.CreateControlJob or
+                        EquipmentServices.StartControlJob)
+                        QueryOriginal(timedOut.Request, state, view, draft, false);
+                }
+                break;
+            case Deadline:
+                var startId = CanonicalJson.Deserialize<string>(command.Payload);
+                if (state.Transactions.SingleOrDefault(t => t.Request.RequestId == startId) is
+                    { State: not HostRequestState.Rejected } start &&
+                    !state.Jobs.Any(job => job.Source?.StartedBy == startId && job.Status != ControlJobStatus.Running))
+                {
+                    if (state.Link.FirstCheck is null)
+                        Publish(draft, "CompletionEvidenceExpired", new Reconciliation(startId, "expiry/" + startId,
+                            start.Request.Equipment, CanonicalJson.Deserialize<ControlJobRequest>(start.Request.Payload).JobId,
+                            RecoveryDecision.ManualDisposition, view.Now, "Completion report overdue and automatic queries disabled.")
+                            { Purpose = ReconciliationPurpose.ConfirmJobCompletion });
+                    else
+                        QueryOriginal(start.Request, state, view, draft, true);
+                }
                 break;
             case Report:
                 var notification = CanonicalJson.Deserialize<EquipmentNotification>(command.Payload);
@@ -114,8 +167,24 @@ public sealed class EapModule(IEquipmentCommunicationEndpoint equipment) : IComm
                 throw new InvalidDataException("Host must be configured before applying link events.");
             switch (fact.Type)
             {
+                case ArmedFact or ClearedFact or TriggeredFact:
+                    host = ApplyFault(host, fact);
+                    break;
                 case SentFact:
                     host = host with { Transactions = host.Transactions.Add(CanonicalJson.Deserialize<HostTransaction>(fact.Payload)) };
+                    break;
+                case "CompletionEvidenceExpired":
+                case ReconciliationFact:
+                    var recovery = CanonicalJson.Deserialize<Reconciliation>(fact.Payload);
+                    var recoveries = host.Recoveries ?? [];
+                    var prior = recoveries.SingleOrDefault(r => r.QueryId == recovery.QueryId);
+                    if (prior is null ? recovery.Decision != (fact.Type == "CompletionEvidenceExpired" ?
+                            RecoveryDecision.ManualDisposition : RecoveryDecision.QuerySent) :
+                        prior.Purpose != recovery.Purpose || prior.Monitor?.Number != recovery.Monitor?.Number ||
+                        prior.Decision != RecoveryDecision.QuerySent || recovery.Decision == RecoveryDecision.QuerySent ||
+                        prior.OriginalId != recovery.OriginalId || prior.JobId != recovery.JobId || prior.Equipment != recovery.Equipment)
+                        throw new InvalidDataException("Invalid job reconciliation transition.");
+                    host = host with { Recoveries = prior is null ? recoveries.Add(recovery) : recoveries.Replace(prior, recovery) };
                     break;
                 case ResponseFact:
                 case TimeoutFact:
@@ -124,11 +193,11 @@ public sealed class EapModule(IEquipmentCommunicationEndpoint equipment) : IComm
                         throw new InvalidDataException("The host transaction is no longer pending.");
                     host = host with { Transactions = host.Transactions.Replace(old, transaction) };
                     if (transaction.Response?.Observation is { } response)
-                        host = ApplyObservation(host, response);
+                        host = ApplyObservation(host, response, fact);
                     break;
                 case ReportFact:
                     var report = CanonicalJson.Deserialize<EquipmentNotification>(fact.Payload);
-                    host = ApplyObservation(host with { ReportsSeen = host.ReportsSeen.Add(report.MessageId) }, report);
+                    host = ApplyObservation(host with { ReportsSeen = host.ReportsSeen.Add(report.MessageId) }, report, fact);
                     break;
                 default:
                     throw new InvalidDataException($"Unrecognized host fact '{fact.Type}'.");
@@ -138,13 +207,31 @@ public sealed class EapModule(IEquipmentCommunicationEndpoint equipment) : IComm
         return state.Set(StateKey, Encode(host));
     }
 
-    private static EapState ApplyObservation(EapState host, EquipmentNotification observation)
+    private static EapState ApplyObservation(EapState host, EquipmentNotification observation, Fact fact)
     {
+        var receipt = new ReportReceipt(observation.MessageId, fact.OccurredAt, fact.CorrelationId);
+        if (observation.Alarm is { } alarm)
+        {
+            var alarms = host.Alarms ?? [];
+            var old = alarms.SingleOrDefault(item => item.Alarm.Equipment == alarm.Equipment &&
+                item.Alarm.Chamber == alarm.Chamber && item.Alarm.Cause == alarm.Cause);
+            if (old is null || alarm.Version > old.Alarm.Version)
+                host = host with { Alarms = old is null ? alarms.Add(new(alarm, receipt)) : alarms.Replace(old, new(alarm, receipt)) };
+        }
         if (observation.Job is { } job)
         {
             var prior = host.Jobs.SingleOrDefault(item => item.Equipment == job.Equipment && item.JobId == job.JobId);
             if (prior is null || job.Version > prior.Version)
+            {
                 host = host with { Jobs = prior is null ? host.Jobs.Add(job) : host.Jobs.Replace(prior, job) };
+                if (job.Source is not null)
+                {
+                    var confirmed = host.ConfirmedJobs ?? [];
+                    var old = confirmed.SingleOrDefault(j => j.Equipment == job.Equipment && j.JobId == job.JobId);
+                    var evidence = new ObservedJob(job.Equipment, job.JobId, job.Version, receipt);
+                    host = host with { ConfirmedJobs = old is null ? confirmed.Add(evidence) : confirmed.Replace(old, evidence) };
+                }
+            }
         }
 
         if (observation.Carrier is { } port)
@@ -197,11 +284,20 @@ public sealed class EapReportLink : IEquipmentReportPublisher
 {
     public void StageReport(IReadView view, ITransitionDraft draft, EquipmentNotification notification)
     {
-        if (EapModule.Read(view) is not { Link: var link })
+        if (EapModule.Read(view) is not { Link: var link } host)
+            return;
+        if (EapModule.DropTerminalReport(host, notification, draft))
             return;
 
-        EapModule.Queue(draft, notification.MessageId, "report", EapModule.Report, link.Delay, notification);
+        var delay = link.Delay;
+        if (notification.Job is { Status: ControlJobStatus.Completed } job && link.Faults is { } faults)
+        {
+            if (faults.DropCompletionFor == job.JobId)
+                return;
+            delay = faults.CompletionDelay ?? delay;
+        }
+        EapModule.Queue(draft, notification.MessageId, "report", EapModule.Report, delay, notification);
         if (link.DuplicateMessages)
-            EapModule.Queue(draft, notification.MessageId, "report-duplicate", EapModule.Report, link.Delay, notification);
+            EapModule.Queue(draft, notification.MessageId, "report-duplicate", EapModule.Report, delay, notification);
     }
 }

@@ -1,0 +1,25 @@
+[
+  {
+    "id": "interrupt-first-etch",
+    "origin": "engineering-scenario",
+    "factType": "ProcessingStarted",
+    "subject": "etch-a",
+    "field": "chamber.definition.id.value",
+    "equalsValue": "ch-a",
+    "occurrence": 1,
+    "delayMicroseconds": 1,
+    "commandType": "equipment.fault",
+    "target": "etch-a",
+    "payload": {"equipment":{"value":"etch-a"},"chamber":{"value":"ch-a"},"cause":"experiment-trip"}
+  },
+  {
+    "id": "recover-first-etch",
+    "origin": "engineering-scenario",
+    "factType": "ChamberWorkPaused",
+    "subject": "etch-a",
+    "delayMicroseconds": 13,
+    "commandType": "equipment.recover",
+    "target": "etch-a",
+    "payload": {"equipment":{"value":"etch-a"},"chamber":{"value":"ch-a"},"cause":"experiment-trip"}
+  }
+]
