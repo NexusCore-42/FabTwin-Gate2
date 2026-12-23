@@ -33,6 +33,13 @@ public sealed class FleetReadinessTests
         sim.Engine.RunUntil(new(5));
         var report = FleetReadiness.Analyze(sim.State, sim.Ledger, sim.Engine.GetCheckpoint().Pending);
         Assert.Equal(deadlocked, report.HasClosedCycle);
+        // The fixture drives real vehicle commands. Add only the empty MES projection.
+        var snapshot = sim.Engine.GetCheckpoint();
+        var mes = new FabTwin.Cim.Mes.MesState([], []);
+        var state = snapshot.State.Set(FabTwin.Cim.Mes.MesModule.StateKey,
+            JsonSerializer.Deserialize<JsonElement>(CanonicalJson.Serialize(mes)));
+        var summary = FabTwin.Cli.ProductionStateClassifier.Evaluate(snapshot with { State=state });
+        Assert.Equal(deadlocked ? "Deadlocked" : "ResourceBlocked",summary.State);
         Assert.Equal(!deadlocked, report.HasReleaseScheduled);
         if (deadlocked)
         {

@@ -124,7 +124,10 @@ if(process.argv[4]==='six'){
        assert.ok(e)
        s=await send(s,'oht-recover',{vehicleId:e.vehicleId})
        s=await send(s,'recover-transport',{orderId:e.demand.orderId})
-     }else s=await send(s,'chamber-recover',{equipmentId:'etch-a',chamberId:'ch-a'})
+     }else {
+       const f=s.state['equipment/etch-a'].faultHistory.find(i=>!i.clearedAt&&i.chamber?.value==='ch-a')
+       s=await send(s,'chamber-recover',{equipmentId:'etch-a',chamberId:'ch-a',operator:'test',reason:'inspected',confirmed:true,faultId:f.id,version:f.version})
+     }
      s=await finish(s)
      await save(s,name+'-recovered')
      assert.equal(s.status,'Completed')

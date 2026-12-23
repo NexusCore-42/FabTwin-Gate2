@@ -220,6 +220,41 @@ public sealed class EquipmentTests
         }));
     }
 
+    [Fact]
+    public void CompetingPickAndInvalidReleaseCannotStealPausedTransfer()
+    {
+        var run = new Fixture(new WaferRecord(First, CarrierSlot(5)), new WaferRecord(Second, CarrierSlot(6)));
+        run.Send("owner", EquipmentCommands.BeginTransfer,
+            new TransferWafer(Tool, Robot, 1, First, CarrierSlot(5), ChamberSlot(Slow)), 1);
+        run.Send("competing-pick", EquipmentCommands.BeginTransfer,
+            new TransferWafer(Tool, Robot, 2, First, CarrierSlot(5), ChamberSlot(Fast)), 2);
+        run.Send("fault", EquipmentCommands.Fault, new SetFault(Tool, null, "jam"), 3);
+        run.Engine.RunUntil(new(3));
+        var custody = run.Material;
+        var flight = Assert.Single(run.State.Robots).Transfer!;
+        Assert.True(flight.IsPaused);
+        Assert.Equal(Effector(1), Assert.Single(custody.Wafers, w => w.Id == First).Location);
+        Assert.Equal(flight.ReservationId, Assert.Single(custody.WaferReservations).Id);
+        run.Send("steal", EquipmentCommands.BeginTransfer,
+            new TransferWafer(Tool, Robot, 2, Second, CarrierSlot(6), ChamberSlot(Slow)), 4);
+        run.Send("forged-release", EquipmentCommands.CompleteTransfer,
+            new FinishWaferTransfer(Tool, Robot, flight.OperationId, flight.Version), 5);
+        run.Engine.RunUntil(new(8));
+        foreach (var id in new[] { "competing-pick", "steal", "forged-release" })
+        {
+            Assert.Equal(CommitOutcome.Rejected, run.Commit(id).Outcome);
+            Assert.Empty(run.Commit(id).Facts);
+        }
+        Assert.Equal(CanonicalJson.Hash(custody), CanonicalJson.Hash(run.Material));
+        Assert.Equal(flight, Assert.Single(run.State.Robots).Transfer);
+        run.Send("resume", EquipmentCommands.Recover, new SetFault(Tool, null, "jam"), 9);
+        run.Engine.RunUntil(new(15));
+        Assert.Equal(ChamberSlot(Slow), run.Material.FindWafer(First)!.Location);
+        Assert.Empty(run.Material.WaferReservations);
+        Assert.Single(run.Journal.Records.SelectMany(r=>r.Facts), f=>f.Type==EquipmentFacts.WaferTransferCompleted);
+        run.AssertReplay();
+    }
+
     private static WaferLocation CarrierSlot(int slot) => new(WaferLocationKind.CarrierSlot, Carrier.Value, "", slot);
     private static WaferLocation ChamberSlot(ChamberId chamber, int slot = 1) =>
         new(WaferLocationKind.ChamberSlot, Tool.Value, chamber.Value, slot);

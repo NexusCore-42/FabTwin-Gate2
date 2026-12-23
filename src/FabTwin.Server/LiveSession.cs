@@ -19,10 +19,30 @@ public sealed record LiveEvent(long CommitSequence, int FactIndex, long VirtualT
 internal sealed class Evidence
 {
     public readonly Gate3bAudit Audit = new();
+    public readonly Dictionary<string,long> FaultCommits = [];
     public readonly List<LiveEvent> Events = [];
+    // Older journals recorded the pick point on the Material move only.
+    public readonly Dictionary<string,WaferLocation> PickPoints = [];
     public void Observe(CommitRecord record, SimulationState state)
     {
         Audit.Observe(record, state);
+        foreach (var fact in record.Facts)
+        {
+            if (fact.Type == "EquipmentFaultRecorded")
+                FaultCommits.TryAdd(fact.Payload.GetProperty("id").GetString()!, record.CommitSequence);
+            if (fact.Type == EquipmentFacts.WaferTransferStarted)
+            {
+                var robot = CanonicalJson.Deserialize<RobotChanged>(fact.Payload);
+                if (robot.Robot.Transfer is not { } transfer) continue;
+                foreach (var movement in record.Facts.Where(f => f.Type == MaterialModule.TransferStartedFact))
+                foreach (var move in movement.Payload.GetProperty("moves").EnumerateArray())
+                    if (CanonicalJson.Deserialize<WaferLocation>(move.GetProperty("to")) == transfer.Effector)
+                        PickPoints[transfer.OperationId] = CanonicalJson.Deserialize<WaferLocation>(move.GetProperty("from"));
+            }
+            if (fact.Type == EquipmentFacts.WaferTransferCompleted &&
+                CanonicalJson.Deserialize<RobotChanged>(fact.Payload).CompletedTransfer is { } completed)
+                PickPoints.Remove(completed.OperationId);
+        }
         foreach (var fact in record.Facts)
             Events.Add(new(record.CommitSequence, fact.Id.FactIndex, fact.OccurredAt.Microseconds, fact.Type,
                 fact.Subject, fact.Module, fact.Payload, fact.CorrelationId, fact.CausationId));
@@ -35,6 +55,7 @@ internal sealed class LiveSession : IDisposable
     private readonly object gate = new();
     private readonly IProductionSession? session;
     private readonly Gate3bScenarioConfiguration config;
+    private readonly HistoryIndex history = new();
     private readonly Evidence evidence = new();
     private readonly Dictionary<string,long> changed = [];
     private readonly Dictionary<string, (string Fingerprint, LiveSession Result)> receipts = [];
@@ -87,7 +108,7 @@ internal sealed class LiveSession : IDisposable
             var header = JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(Path.Combine(dir, "archive.json")));
             if (header.GetProperty("hash").GetString() != CanonicalJson.Hash(clock.State))
                 throw new InvalidDataException("Archive has an unexpected terminal state.");
-            business = header.GetProperty("business").GetString()!;
+            business = Classify(clock, clock.Pending.IsEmpty);
             return;
         }
         if (restore != null)
@@ -131,37 +152,8 @@ internal sealed class LiveSession : IDisposable
         return record;
     }
 
-    private static string Classify(SimulationCheckpoint c, bool drained)
-    {
-        if (c.State.Get(MesModule.StateKey) is not { } raw) return "Initializing";
-        var mes = CanonicalJson.Deserialize<MesState>(raw);
-        if (mes.RecoveryCases?.Any(r => r.Status == CaseStatus.AwaitingDisposition) == true) return "AwaitingDisposition";
-        if (mes.Lots.Any(l => l.Status == LotState.Failed)) return "Failed";
-        if (mes.Lots.Any(l => l.Status == LotState.Held)) return "Held";
-        if (drained)
-        {
-            if (c.State.Get(FleetModule.StateKey) is { } traffic && c.State.Get(MaterialModule.StateKey) is { } material)
-            {
-                var fleet = CanonicalJson.Deserialize<FleetState>(traffic);
-                if (fleet.Executions.Any(e => e.Phase == FleetPhase.RecoveryRequired)) return "RecoveryRequired";
-                var waits = FleetReadiness.Analyze(fleet, CanonicalJson.Deserialize<MaterialState>(material), c.Pending, c.Now);
-                if (waits.HasClosedCycle) return "Deadlocked";
-                if (waits.WaitingForExternalInput) return "WaitingForExternalInput";
-            }
-            foreach (var entry in c.State.Values.Where(kv => kv.Key.StartsWith("equipment/", StringComparison.Ordinal)))
-            {
-                var tool = CanonicalJson.Deserialize<EquipmentState>(entry.Value);
-                if (!tool.Faults.IsEmpty || tool.Chambers.Any(ch => !ch.Faults.IsEmpty || ch.Work?.IsPaused == true)
-                    || tool.Robots.Any(r => r.Transfer?.IsPaused == true)) return "RecoveryRequired";
-            }
-        }
-        if (mes.Lots.IsEmpty || mes.Lots.All(l => l.Status == LotState.Created) && c.Pending.IsEmpty) return "WaitingForExternalInput";
-        if (mes.Lots.All(l => l.Status is LotState.Completed or LotState.Cancelled)) return "Completed";
-        if (!drained) return "ProductionRunning";
-        if (!c.Pending.IsEmpty) return "StoppedAtHorizon";
-        if (!mes.Waits.IsEmpty) return "ResourceBlocked";
-        return "Stalled";
-    }
+    private static string Classify(SimulationCheckpoint c, bool drained) =>
+        ProductionStateClassifier.Evaluate(c,drained).State;
 
     private Dictionary<string, object?> Meta(SimulationCheckpoint c, bool past = false) => new()
     {
@@ -171,7 +163,7 @@ internal sealed class LiveSession : IDisposable
         ["lastProgress"] = past ? null : progress, ["virtualTime"] = c.Now.Microseconds,
         ["commitSequence"] = c.CommitSequence, ["stateVersion"] = c.StateVersion, ["revision"] = past ? -1 : revision,
         ["pendingCount"] = c.Pending.Length, ["status"] = past ? "Historical" : status,
-        ["business"] = past ? Classify(c,false) : business, ["speed"] = speed, ["actualSpeed"] = actualSpeed,
+        ["business"] = Classify(c, c.Now.Microseconds >= horizon), ["speed"] = speed, ["actualSpeed"] = actualSpeed,
         ["accelerated"] = accelerated, ["realTime"] = realTime, ["unitsPerSecond"] = Units,
         ["horizon"] = horizon, ["checkpoint"] = saved != null, ["error"] = past ? null : error,
         ["journal"] = Id + "/events.jsonl"
@@ -184,6 +176,12 @@ internal sealed class LiveSession : IDisposable
     {
         var frame = Meta(c, past);
         frame["state"] = c.State.Values;
+        frame["pickPoints"] = new Dictionary<string,WaferLocation>(source.PickPoints);
+        frame["faultCommits"] = new Dictionary<string,long>(source.FaultCommits);
+        var progressSummary = ProductionStateClassifier.Evaluate(c, c.Now.Microseconds >= horizon);
+        frame["production"] = progressSummary;
+        frame["business"] = progressSummary.State;
+        frame["blockers"] = progressSummary.Blockers;
         frame["events"] = source.Events.TakeLast(60).ToArray();
         frame["options"] = LiveOperations.Options(config, c);
         frame["auditPassed"] = source.Audit.Passed;
@@ -208,14 +206,58 @@ internal sealed class LiveSession : IDisposable
             return frame;
         }
     }
+    private (string Path,long Sequence) HistorySource(long sequence)
+    {
+        lock(gate)
+        {
+            if(sequence < 1 || sequence > clock.CommitSequence) throw new ArgumentException("Unknown commit.");
+            return (status == "Saved" ? Path.Combine(saved!, "events.jsonl") : Journal,clock.CommitSequence);
+        }
+    }
+
+    private static string EvidenceHash(Dictionary<string,object?> frame) =>
+        CanonicalJson.Hash(new[] { "stateHash","virtualTime","commitSequence","stateVersion","metrics",
+            "events","business","production","pickPoints","faultCommits","auditPassed","pendingCount" }
+            .ToDictionary(k=>k,k=>frame[k]));
+
     public object History(long sequence)
     {
-        lock (gate)
-            if (sequence < 1 || sequence > clock.CommitSequence) throw new ArgumentException("Unknown commit.");
+        var (path,current) = HistorySource(sequence);
+        var result = history.Query(path,scenarioHash,current,sequence);
+        Dictionary<string,object?> frame;
+        lock(gate)
+        {
+            frame = (Dictionary<string,object?>)Project(result.Clock,new Evidence(),true);
+            var n = result.EventCount;
+            frame["events"] = evidence.Events.GetRange(Math.Max(0,n-60),Math.Min(60,n)).ToArray();
+        }
+        frame["metrics"] = result.Meta.GetProperty("metrics");
+        frame["pickPoints"] = result.Meta.GetProperty("pickPoints");
+        frame["faultCommits"] = result.Meta.GetProperty("faultCommits");
+        frame["historyProof"] = EvidenceHash(frame);
+        frame["journalEnd"] = result.Offset;
+        frame["replayed"] = result.Replayed;
+        frame["indexBytes"] = history.CacheBytes;
+        return frame;
+    }
+
+    // Diagnostic reference path deliberately uses neither the index nor live evidence.
+    public object Reference(string commits)
+    {
+        var targets = commits.Split(',').Select(long.Parse).ToHashSet();
+        if (targets.Count > 128 || targets.Min()<1) throw new ArgumentException("Invalid reference range.");
+        var (path,_) = HistorySource(targets.Max());
+        var journal = JsonlJournal.Read(path);
         var source = new Evidence();
-        var c = ProductionSessions.Inspect(status == "Saved" ? Path.Combine(saved!, "events.jsonl") : Journal,
-            sequence, source.Observe);
-        lock (gate) return Project(c, source, true);
+        var hashes = new SortedDictionary<long,string>();
+        ProductionSessions.ReadRange(null,journal.Entries.Take(checked((int)targets.Max())).Select(e=>e.Record),
+            source.Observe,targets.Contains,c =>
+            {
+                var f=(Dictionary<string,object?>)Project(c,source,true);
+                hashes.Add(c.CommitSequence,EvidenceHash(f));
+            });
+        if(hashes.Count!=targets.Count) throw new InvalidDataException("Incomplete reference.");
+        return hashes;
     }
 
     private void Pace()
@@ -265,11 +307,11 @@ internal sealed class LiveSession : IDisposable
                 if (elapsed > .01) actualSpeed = (Time - startTime) / elapsed / Units;
                 if (record != null)
                 {
-                    if (record.Facts.Any(f => f.Module == "mes")) business = Classify(clock, false);
-                    if (record.Facts.Any(f => f.Type is "ChamberWorkPaused" or "FleetRecoveryRequired" or "RobotWaferTransferPaused"))
+                    var fleetStop = record.Facts.Any(f => f.Type == "FleetRecoveryRequired");
+                    if (fleetStop || record.Facts.Any(f => f.Type is "EquipmentFaultRecorded" or "ChamberWorkPaused" or "RobotWaferTransferPaused"))
                     {
-                        business = "RecoveryRequired";
-                        status = "Paused";
+                        business = Classify(clock, false);
+                        if (business == "RecoveryRequired") status = "Paused";
                     }
                     return true;
                 }
@@ -367,13 +409,13 @@ internal sealed class LiveSession : IDisposable
                         status = "Archived";
                         break;
                     default:
-                        if (action == "authorize-recovery" && (!p.TryGetProperty("confirmed", out var confirmed) ||
+                        if (action is "authorize-recovery" or "clear-fault" or "ack-fault" or "equipment-recover" or "chamber-recover" && (!p.TryGetProperty("confirmed", out var confirmed) ||
                             confirmed.ValueKind != JsonValueKind.True || !p.TryGetProperty("operator", out _) ||
                             !p.TryGetProperty("reason", out _)))
                             throw new ArgumentException("Explicit operator, reason and confirmation required.");
                         var actor = p.TryGetProperty("operator", out var user) ? user.GetString() : "local-engineer";
                         var reason = p.TryGetProperty("reason", out var why) ? why.GetString() : "Studio operation";
-                        var cmd = LiveOperations.Build(config, clock, "live/" + input.CommandId, action, p,
+                        var cmd = LiveOperations.Build(config, clock, "live/" + Id + "/" + input.CommandId, action, p,
                             actor ?? "", reason ?? "");
                         if (cmd.Due.Microseconds > horizon) throw new ArgumentException("Outside scenario horizon.");
                         session!.Submit(cmd);
@@ -413,6 +455,7 @@ internal sealed class LiveSession : IDisposable
         {
             if (!disposed && status != "Archived") session?.Dispose();
             disposed = true;
+            history.Dispose();
         }
     }
 }

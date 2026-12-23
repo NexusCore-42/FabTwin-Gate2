@@ -192,10 +192,21 @@ public sealed class Gate3bAudit
         }
     }
 
-    private bool AuthorityChanged(SimulationState before, SimulationState after) =>
-        !Nullable.Equals(before.Get(MaterialModule.StateKey), after.Get(MaterialModule.StateKey)) ||
-        _equipment.Keys.Any(id => !Nullable.Equals(before.Get(EquipmentState.Key(id)), after.Get(EquipmentState.Key(id))) ||
-            !Nullable.Equals(before.Get(EquipmentJobs.Key(id)), after.Get(EquipmentJobs.Key(id))));
+    // Replay and an independently loaded checkpoint have different JsonDocument identities.
+    // Preserve the fast path for unchanged entries, compare values at the restore boundary.
+    private bool AuthorityChanged(SimulationState before, SimulationState after)
+    {
+        bool Changed(string key)
+        {
+            var left = before.Get(key);
+            var right = after.Get(key);
+            if (Nullable.Equals(left, right)) return false;
+            return left is null || right is null ||
+                !System.Text.Json.JsonElement.DeepEquals(left.Value, right.Value);
+        }
+        return Changed(MaterialModule.StateKey) ||
+            _equipment.Keys.Any(id => Changed(EquipmentState.Key(id)) || Changed(EquipmentJobs.Key(id)));
+    }
 
     private void ObserveHost(Fact fact, List<string> issues)
     {
@@ -529,13 +540,32 @@ public sealed class Gate3bAudit
 
     private void CheckDeviceOccupancy(List<string> issues)
     {
+        var transfers = _equipment.Values.SelectMany(t => t.Robots).Select(r => r.Transfer).OfType<WaferTransfer>().ToArray();
+        foreach (var reservation in _material.WaferReservations)
+            if (transfers.Count(t => t.ReservationId == reservation.Id && t.Wafer == reservation.Wafer) != 1 ||
+                _material.Wafers.Any(w => w.Location == reservation.Destination))
+                issues.Add($"INV-3DR-03 reservation {reservation.Id} has no unique transfer owner or its target is occupied.");
         foreach (var tool in _equipment.Values)
         {
             var equipment = tool.Definition.Id.Value;
+            var active = _jobs.GetValueOrDefault(tool.Definition.Id)?.Active;
+            var blocked = !tool.CanAcceptWork || tool.Control != EquipmentControl.Remote ||
+                tool.Chambers.Any(c => c.Definition.Id == active?.Chamber && !c.IsUsable);
+            if (active?.Stage is { } stage && (blocked && !stage.IsPaused ||
+                _material.FindWafer(stage.Wafer)?.Location != stage.Location))
+                issues.Add($"INV-3DR-06 stage {active.Phase} at {equipment} lacks custody or permission.");
+            if (tool.FaultHistory is { } history)
+                foreach (var incident in history.Where(f => f.ClearedAt == null))
+                    if (!(incident.Chamber is null ? tool.Faults.Contains(incident.Cause) :
+                        tool.Chambers.Any(c => c.Definition.Id == incident.Chamber && c.Faults.Contains(incident.Cause))))
+                        issues.Add($"INV-3DR-05 active fault {incident.Id} lost its resource interlock.");
             foreach (var robot in tool.Robots.Where(robot => robot.Transfer is not null))
             {
                 var transfer = robot.Transfer!;
                 var seal = _material.WaferReservations.SingleOrDefault(item => item.Id == transfer.ReservationId);
+                if ((blocked || transfer.EngineeringHold) && !transfer.IsPaused ||
+                    _material.FindWafer(transfer.Wafer)?.Version != transfer.WaferVersion)
+                    issues.Add($"INV-3DR-04 invalid custody version or moving interlocked robot {transfer.OperationId}.");
                 if (seal is null || seal.Wafer != transfer.Wafer || seal.Destination != transfer.Destination ||
                     _material.FindWafer(transfer.Wafer)?.Location != transfer.Effector ||
                     transfer.Effector.Owner != equipment || transfer.Effector.Position != robot.Definition.Id.Value ||

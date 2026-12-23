@@ -1,0 +1,13 @@
+.tool-interior{display:grid;grid-template-rows:minmax(0,1fr) minmax(94px,30%);min-height:0;flex:1;height:100%;overflow:hidden}
+.tool-stage{min-height:0;position:relative}
+.tool-stage canvas{position:absolute;width:100%;height:100%;cursor:pointer}
+.tool-stage>span{position:absolute;top:10px;left:12px;color:#425f84;font-size:12px;pointer-events:none}
+.tool-operation{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);padding:8px 12px;border:1px solid #c3d6ef;border-radius:6px;display:flex;gap:14px;align-items:center;white-space:nowrap;background:#fffffff2;color:#20334d;font-size:12px;pointer-events:none;box-shadow:0 3px 8px #23385b12}
+.tool-operation strong,.tool-operation b{color:#175ab6}
+.tool-stations{display:flex;border-top:1px solid #c9d7e6;overflow:auto;background:white}
+.tool-stations section{flex:1;min-width:122px;padding:5px 6px;overflow:auto;border-right:1px solid #dde6ef}
+.tool-stations small{display:block;margin:4px 6px;color:#506482}
+.tool-stations small[data-condition=Fault]{color:#b32b15;font-weight:650}
+.ls .tool-stations button{height:auto;min-height:24px;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.ls .tool-stations button:first-child{font-weight:650}
+.ls .tool-stations [data-wafer]{color:#00746f}

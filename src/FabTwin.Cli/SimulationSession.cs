@@ -29,6 +29,11 @@ public static class ProductionSessions
     public static SimulationCheckpoint Inspect(string journal, long sequence, Action<CommitRecord, SimulationState> observe) =>
         Gate2ScenarioRunner.Inspect(journal, sequence, observe);
 
+    public static SimulationCheckpoint ReadRange(SimulationCheckpoint? start, IEnumerable<CommitRecord> records,
+        Action<CommitRecord, SimulationState>? observe = null, Func<long,bool>? capture = null,
+        Action<SimulationCheckpoint>? onSnapshot = null) =>
+        Gate2ScenarioRunner.ReadProductionRange(start, records, observe, capture, onSnapshot);
+
     public static IProductionSession Create(Gate3bScenarioConfiguration scenario, string journalPath) =>
         Gate2ScenarioRunner.ConnectProduction(scenario, journalPath, null);
 
@@ -41,6 +46,13 @@ internal static partial class Gate2ScenarioRunner
     internal static IProductionSession RestoreInteractive(Gate3bScenarioConfiguration scenario, string journalPath, string snapshot) =>
         CreateSession(scenario.Logistics.Scenario, ProductionModelVersion, CanonicalJson.Hash(scenario),
             journalPath, scenario.Logistics.Fleet, scenario, snapshot, interactive: true);
+
+    internal static SimulationCheckpoint ReadProductionRange(SimulationCheckpoint? start, IEnumerable<CommitRecord> records,
+        Action<CommitRecord, SimulationState>? observe, Func<long,bool>? capture, Action<SimulationCheckpoint>? onSnapshot)
+    {
+        var (_, reducer, _) = CreateModel(fleetMode: true, productionMode: true);
+        return SimulationReplay.Restore(start, records, reducer, observe, capture, onSnapshot);
+    }
 
     internal static SimulationCheckpoint Inspect(string path, long sequence, Action<CommitRecord, SimulationState> observe)
     {

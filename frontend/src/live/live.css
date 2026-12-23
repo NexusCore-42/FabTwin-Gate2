@@ -125,3 +125,17 @@
 .ls-work .fab-scene-label--oht[data-state=Moving] .fab-scene-label-dot{background:#11a564}
 @media(max-width:1190px){.ls-grid{grid-template-columns:180px minmax(0,1fr) 280px}.ls-monitor{grid-column:1/-1}.ls-grid>aside{grid-row:1}.ls-work>header,.ls-work>footer,.ls-work>nav{overflow-x:auto;flex-shrink:0}.ls-session{display:none}}
 @media(max-width:850px){.ls-launch{grid-template-columns:1fr;padding:24px}.ls-wafer{display:none}.ls-runs a{grid-template-columns:20px 1fr 80px}.ls-runs a>*:nth-child(n+4){display:none}.ls-runs small{overflow-wrap:anywhere}.ls-grid{grid-template-columns:160px minmax(400px,1fr) 260px;overflow-x:auto}.ls-brand span{display:none}.ls-work>header{gap:12px}.lobby>header{flex-wrap:wrap}}
+
+.ls-settings{flex:none}
+.ls #ls-language{
+  position:fixed;inset:48px 16px auto auto;margin:0;width:178px;padding:6px;
+  color:var(--ink);background:white;border:1px solid var(--line);border-radius:10px;
+  box-shadow:0 8px 28px #183b6426
+}
+.ls #ls-language strong,.ls #ls-language button{display:flex;align-items:center;gap:8px;padding:8px 10px}
+.ls #ls-language strong{color:var(--muted);font-size:11px}
+.ls #ls-language button{width:100%;justify-content:space-between;border:0;font-size:13px}
+.ls #ls-language button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.ls-work>header{white-space:nowrap}
+@media(max-width:1050px){.ls-work .ls-brand span,.ls-work .ls-archive{display:none}}
+@media(max-width:650px){.ls-settings span,.ls-work>header .ls-brand,.lobby .ls-archive{display:none}.ls-work>header{padding:0 6px;gap:4px;flex-wrap:wrap}}

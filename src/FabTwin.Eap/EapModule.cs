@@ -295,6 +295,11 @@ public sealed class EapReportLink : IEquipmentReportPublisher
             if (faults.DropCompletionFor == job.JobId)
                 return;
             delay = faults.CompletionDelay ?? delay;
+            if (faults.RetransmitCompletionAfter is { } later)
+            {
+                var replay = notification with { MessageId = notification.MessageId + "/redelivery" };
+                EapModule.Queue(draft, replay.MessageId, "report", EapModule.Report, later, replay);
+            }
         }
         EapModule.Queue(draft, notification.MessageId, "report", EapModule.Report, delay, notification);
         if (link.DuplicateMessages)

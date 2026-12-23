@@ -14,7 +14,15 @@ export async function request<T>(path:string, payload?:unknown, signal?:AbortSig
 export function useSession(id:string) {
   const [live,setLive] = useState<Frame>()
   const [historic,setHistoric] = useState<Frame>()
-  const [cursor,setCursor] = useState<number>()
+  const storageKey="fab.history."+id
+  const [cursor,setCursor] = useState<number|undefined>(()=>{
+    const value=Number(sessionStorage.getItem(storageKey))
+    return Number.isSafeInteger(value)&&value>0?value:undefined
+  })
+  useEffect(()=>{
+    if(cursor===undefined)sessionStorage.removeItem(storageKey)
+    else sessionStorage.setItem(storageKey,String(cursor))
+  },[cursor,storageKey])
   const [connection,setConnection] = useState("Resynchronizing")
   const [notice,setNotice] = useState("")
   const [busy,setBusy] = useState(false)

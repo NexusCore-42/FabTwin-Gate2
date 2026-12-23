@@ -143,18 +143,30 @@ public static class LiveOperations
             case "authorize-recovery":
                 return Send(MesCommands.Authorize, MesModule.StateKey, new Disposition(Require("caseId"),
                     Number("version"), actor, Reason(), Optional("action")));
-            case "equipment-fault":
-            case "chamber-fault":
             case "equipment-recover":
             case "chamber-recover":
-                var system = Required<EquipmentState>(EquipmentState.Key(equipment));
-                ChamberId? chamber = action.StartsWith("chamber-", StringComparison.Ordinal) ? new(Require("chamberId")) : null;
-                var faults = chamber == null ? system.Faults : system.Chambers.SingleOrDefault(c => c.Definition.Id == chamber)?.Faults
-                    ?? throw new ArgumentException("Unknown chamber.");
-                var add = action.EndsWith("-fault", StringComparison.Ordinal);
-                var cause = add ? Reason() : Optional("cause") ?? (faults.Length == 1 ? faults[0] :
-                    throw new ArgumentException("Identify an active cause to recover."));
-                return Send(add ? EquipmentCommands.Fault : EquipmentCommands.Recover, equipment.Value, new SetFault(equipment, chamber, cause));
+            case "ack-fault":
+            case "clear-fault":
+                var faultId = payload.TryGetProperty("faultId", out var identity) && identity.ValueKind == JsonValueKind.String &&
+                    identity.GetString() is { Length: > 0 and <= 512 } key ? key : throw new ArgumentException("Missing faultId.");
+                var current = Required<EquipmentState>(EquipmentState.Key(equipment)).FaultHistory?.SingleOrDefault(f => f.Id == faultId);
+                if (current is null || current.ClearedAt != null || current.Version != Number("version") ||
+                    action == "ack-fault" && current.AcknowledgedAt != null)
+                    throw new InvalidOperationException("Fault missing, inactive or stale. Refresh the incident.");
+                if (!Flag("confirmed", true)) throw new ArgumentException("Explicit confirmation required.");
+                if (action == "equipment-recover" && current.Chamber != null ||
+                    action == "chamber-recover" && (current.Chamber == null || Require("chamberId") != current.Chamber.Value.Value) ||
+                    payload.TryGetProperty("chamberId", out _) && Require("chamberId") != current.Chamber?.Value ||
+                    payload.TryGetProperty("cause", out _) && Require("cause") != current.Cause)
+                    throw new InvalidOperationException("Fault scope mismatch.");
+                var decision = new FaultDecision(equipment, faultId, current.Version, Reason(), true, actor, current.Chamber, current.Cause);
+                return action == "ack-fault" ? Send(EquipmentModule.Acknowledge, equipment.Value, decision) :
+                    Send(EquipmentCommands.Recover, equipment.Value, new SetFault(equipment, current.Chamber, current.Cause)
+                    { Decision = decision, RecoveryReason = reason });
+            case "equipment-fault":
+            case "chamber-fault":
+                ChamberId? chamber = action == "chamber-fault" ? new(Require("chamberId")) : null;
+                return Send(EquipmentCommands.Fault, equipment.Value, new SetFault(equipment, chamber, Reason()));
             case "equipment-local":
             case "equipment-remote":
                 return Send(EquipmentCommands.ChangeControl, Require("equipmentId"), new SetEquipmentControl(equipment,

@@ -15,6 +15,10 @@ export type LiveEvent = {
 }
 export type Route = { id:string; revision:number; products:string[]; operations:{id:string;equipmentGroup:string;recipeId:string}[] }
 export type Frame = Meta & {
+  faultCommits?:Record<string,number>
+  production?:{progressCapable:number;waiting:number;awaitingDisposition:number}
+  blockers?:{lot:string;equipment?:string;reason:string;action:string}[]
+  pickPoints?:Record<string,StudioLocation>
   auditPassed:boolean; metrics:unknown; stateHash?:string
   events:LiveEvent[]; state:Record<string,unknown>
   delta?:boolean;previousVersion?:number
@@ -44,13 +48,17 @@ type Candidate = {visitId:string;lotId:string;equipment?:Identifier;rejection?:s
 type Mes = {routes:Route[];lots:Lot[];visits:Visit[];tools:{equipment:Identifier;group:string}[];recoveryCases?:Recovery[]
   decisions:{id:string;at:Duration;selected?:Candidate;candidates:Candidate[]}[];waits:Candidate[]}
 type Material = {id:Identifier;location:StudioLocation;version:number}
-type Ledger = {waferReservations:unknown[];carrierReservations:unknown[];wafers:Material[];carriers:(Material & {capacity:number})[]}
-type Chamber = {definition:{id:Identifier;recipes:{recipeId:string}[]};fault:string;processing:string;currentRecipe?:string;work?:{isPaused:boolean;wafers:Identifier[];due:Duration}}
+type Ledger = {waferReservations:{id:string;wafer:Identifier;destination:StudioLocation}[];carrierReservations:unknown[];wafers:Material[];carriers:(Material & {capacity:number})[]}
+type Clocked={due:Duration;remaining:Duration;isPaused:boolean}
+type Chamber = {definition:{id:Identifier;recipes:{recipeId:string;processingDuration:Duration;setupDuration:Duration;phases?:{name:string;duration:Duration}[]}[]};fault:string;processing:string;currentRecipe?:string;work?:Clocked & {operationId:string;kind:string;recipeId:string;phaseIndex:number;wafers:Identifier[]}}
 type Port = {definition:{id:Identifier};accessMode:string;readiness:string;handoffCarrier?:Identifier;recovery:string;reservationId?:string}
-type Equipment = {definition:{id:Identifier};health:string;processing:string;control:string;maintenance:string
-  robots:{definition:{id:Identifier};transfer?:unknown}[];chambers:Chamber[];loadPorts:Port[];faults:unknown[]}
+export type Alarm={id:string;cause:string;equipment:Identifier;chamber?:Identifier;raisedBy:string;raisedAt:Duration;
+  acknowledgedAt?:Duration;acknowledgedBy?:string;clearedAt?:Duration;clearedBy?:string;reason?:string;version:number;
+  wafers:Identifier[];commandId:string;correlationId?:string;controlId?:string}
+type Equipment = {faultHistory?:Alarm[];definition:{id:Identifier;modules?:{id:string;kind:string;capacity:number}[]};health:string;processing:string;control:string;maintenance:string
+  robots:{definition:{id:Identifier;endEffectors:number;transferDuration:Duration};transfer?:Clocked & {operationId:string;source?:StudioLocation;wafer:Identifier;destination:StudioLocation}}[];chambers:Chamber[];loadPorts:Port[];faults:unknown[]}
 type Job = {id:string;carrier:Identifier;status:string;recipeId?:string;processJobs?:string[];controlId?:string;reason?:string}
-type JobBook = {controlJobs:Job[];processJobs:Job[];revision:number}
+type JobBook = {controlJobs:Job[];processJobs:Job[];revision:number;active?:{controlId:string;phase:string;stage?:Clocked & {duration:Duration;wafer:Identifier;location:StudioLocation}}}
 type Verification = {carrier?:Identifier;carrierVerified:boolean;slotMapVerified:boolean;accessGranted:boolean}
 type Host = {
   transactions:{request:{requestId:string;equipment:Identifier;service:string};state:string;response?:{reason?:string}}[]
@@ -61,6 +69,46 @@ type Host = {
 }
 
 export const locationName = (p?:StudioLocation) => p ? [p.owner,p.position,p.slot].filter(Boolean).join(" / ") : "Unknown"
+
+// Only Material establishes physical presence. A work list or a reservation is not custody.
+export function toolStations(model:Pick<Projection,"equipment"|"wafers"|"carriers"> & Partial<Pick<Projection,"books"|"pickPoints">>,id:string) {
+  const tool=model.equipment.find(e=>e.definition.id.value===id)
+  if(!tool)return []
+  function station(kind:string,name:string,status:string,capacity=1){
+    const port=kind==="LoadPort"
+    const carrier=port?model.carriers.find(c=>c.location.kind==="LoadPort"&&c.location.owner===name)?.id.value:undefined
+    const wafers=model.wafers.filter(({location:p})=>port
+      ? carrier!==undefined&&p.kind==="CarrierSlot"&&p.owner===carrier
+      : p.kind===kind&&p.owner===id&&p.position===name)
+      .sort((a,b)=>a.location.slot-b.location.slot)
+    const robot=kind==="RobotEndEffector"?tool?.robots.find(r=>r.definition.id.value===name):undefined
+    const chamber=kind==="ChamberSlot"?tool?.chambers.find(c=>c.definition.id.value===name):undefined
+    const transfer=robot?.transfer,work=chamber?.work
+    const job=model.books?.[id]?.active
+    const stage=job?.stage?.location.position===name?job.stage:undefined
+    const recipe=chamber?.definition.recipes?.find(r=>r.recipeId===work?.recipeId)
+    const phase=work?.kind==="Process"?recipe?.phases?.[work.phaseIndex]:undefined
+    const clock=stage??work??transfer
+    const duration=stage?.duration??robot?.definition.transferDuration??phase?.duration??
+      (work?.kind==="Setup"?recipe?.setupDuration:recipe?.processingDuration)
+    const animation=clock&&duration&&duration.microseconds>0?{
+      duration:duration.microseconds,due:clock.due.microseconds,remaining:clock.remaining.microseconds,
+      paused:clock.isPaused,label:stage?job!.phase:phase?.name??work?.kind??"Transferring"
+    }:undefined
+    const motion=transfer?.wafer&&wafers.some(w=>w.id.value===transfer.wafer.value)?{
+      source:transfer.source??model.pickPoints?.[transfer.operationId],destination:transfer.destination,
+      sampled:!!transfer.source,wafer:transfer.wafer.value}:undefined
+    return {kind,name,status:stage?.isPaused?"Paused":stage?job!.phase:status,carrier,wafers,
+      capacity:port?(model.carriers.find(c=>c.id.value===carrier)?.capacity??capacity):capacity,animation,motion,key:port?name:id+"/"+name}
+  }
+  return [
+    ...tool.loadPorts.map(p=>station("LoadPort",p.definition.id.value,p.readiness)),
+    ...(tool.definition.modules??[]).filter(m=>["BufferSlot","LoadLockSlot"].includes(m.kind))
+      .map(m=>station(m.kind,m.id,"Idle",m.capacity)),
+    ...tool.robots.map(r=>station("RobotEndEffector",r.definition.id.value,r.transfer?.isPaused?"Paused":r.transfer?"Transferring":"Idle",r.definition.endEffectors??1)),
+    ...tool.chambers.map(c=>station("ChamberSlot",c.definition.id.value,c.fault!=="Clear"?"Fault":c.work?.isPaused?"Paused":c.processing))
+  ]
+}
 export function canSend(meta:Meta, connected:boolean, inspecting:boolean) {
   return connected && !inspecting && meta.status !== "Archived"
 }
@@ -124,6 +172,13 @@ export function project(frame:Frame) {
       const name = r.definition.id.value
       add("robot",id+"/"+name,r.transfer ? "Transferring" : "Idle",{name,domainId:name,parentId:id})
     }
+    for(const mod of t.definition.modules??[]){
+      if(!["BufferSlot","LoadLockSlot"].includes(mod.kind))continue
+      const stage=books[id]?.active?.stage
+      const status=stage?.location.position===mod.id?(stage.isPaused?"Paused":books[id].active!.phase):
+        wafers.some(w=>w.location.owner===id&&w.location.position===mod.id)?"Occupied":"Idle"
+      add("buffer",id+"/"+mod.id,status,{name:mod.id,domainId:mod.id,parentId:id})
+    }
     for (const p of t.loadPorts) add("loadPort",p.definition.id.value,p.readiness,{parentId:id})
   }
   const stores = new Set<string>()
@@ -153,5 +208,5 @@ export function project(frame:Frame) {
   for(const w of wafers) add("wafer",w.id.value,w.location.kind,{location:w.location},{location:w.location})
   for(const lot of lots) add("lot",lot.definition.id,lot.status,{fields:{Carrier:lot.definition.carrier.value}})
   for(const order of orders) add("transport",order.demand.orderId,order.status,{parentId:order.demand.carrier.value})
-  return {objects,topology,replay,mes,host,fleet,vehicles,cases,lots,visits,orders,equipment,books,jobs,verify,carriers,wafers,ledger}
+  return {objects,topology,replay,mes,host,fleet,vehicles,cases,lots,visits,orders,equipment,books,jobs,verify,carriers,wafers,ledger,pickPoints:frame.pickPoints}
 }

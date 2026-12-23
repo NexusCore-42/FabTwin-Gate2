@@ -25,11 +25,14 @@ var app = builder.Build();
 var scenarios = new[]
 {
     new Scenario("single", "Single lot · automated", "Follow two wafers from stocker to etch and back."),
+    new Scenario("compact", "EFEM · 8 samples", "Bounded trajectory resolution"),
+    new Scenario("interior", "EFEM · Load lock · Etch", "Trace each wafer through the buffer, pump-down, etch and vent."),
     new Scenario("manual", "My first wafer lot", "Create and release a lot using available FOUP inventory."),
     new Scenario("six", "Multi-lot virtual fab", "6 lots · 150 wafers · 9 tools · use accelerated mode."),
     new Scenario("carrier", "Carrier verification failure", "Inspect identity mismatch and denied access."),
     new Scenario("equipment", "Equipment breakdown", "Clear the chamber fault to resume interrupted work."),
     new Scenario("loaded", "Loaded OHT breakdown", "Inspect custody before recovering the vehicle."),
+    new Scenario("mixed", "Parallel recovery", "Observe one held lot while the other tool finishes."),
     new Scenario("communication", "Lost communication response", "Authorize a readback after the job completes."),
     new Scenario("partial", "Partial wafer processing abort", "Inspect material after an interrupted job."),
     new Scenario("contention", "AMHS resource contention", "Trace requests competing for transport and storage.")
@@ -42,6 +45,9 @@ LiveSession Create(string scenarioId, string? restore = null)
     var file = scenarioId switch
     {
         "six" => "gate3b_reentrant_fab",
+        "compact" => "gate3dr_compact",
+        "interior" => "gate3d_internal_transfer",
+        "mixed" => "gate3dr1_mixed",
         "communication" => "gate3br1_hold",
         "contention" => "gate3b_transport_backpressure",
         _ => "gate3b_single_lot"
@@ -107,7 +113,8 @@ app.Use(async (ctx, next) =>
     }
 });
 app.UseWhen(ctx => !ctx.Request.Path.Value!.EndsWith("/stream"), branch => branch.UseResponseCompression());
-app.MapGet("/api/health", () => new { status = "ok", service = "FabTwin.Server", pid = Environment.ProcessId });
+app.MapGet("/api/health", () => new { status = "ok", service = "FabTwin.Server", pid = Environment.ProcessId,
+    buildId = typeof(LiveSession).Assembly.ManifestModule.ModuleVersionId, apiRevision = "3d-r1.2" });
 app.MapGet("/api/scenarios", () => scenarios);
 app.MapPost("/api/shutdown", (ShutdownRequest request, HttpContext context) =>
 {
@@ -118,6 +125,7 @@ app.MapPost("/api/shutdown", (ShutdownRequest request, HttpContext context) =>
 app.MapGet("/api/sessions", () => sessions.Values.Select(s => s.Summary()));
 app.MapPost("/api/sessions", (CreateRequest request) => Create(request.ScenarioId).Frame());
 app.MapGet("/api/sessions/{id}", (string id, long? since) => Get(id).Frame(since));
+app.MapGet("/api/sessions/{id}/history-reference", (string id, string commits) => Get(id).Reference(commits));
 app.MapGet("/api/sessions/{id}/history/{sequence:long}", (string id, long sequence) => Get(id).History(sequence));
 app.MapGet("/api/sessions/{id}/events", (string id, long? after) => Get(id).Events(after ?? 0));
 app.MapPost("/api/sessions/{id}/{action}", (string id, string action, Intent intent) =>

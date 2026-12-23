@@ -6,7 +6,7 @@ namespace FabTwin.Equipment;
 
 public sealed partial class EquipmentModule
 {
-    private void ChangeFault(SetFault request, IReadView view, ITransitionDraft draft, bool add)
+    private void ChangeFault(CommandEnvelope command, SetFault request, IReadView view, ITransitionDraft draft, bool add)
     {
         if (Read(view, request.Equipment) is not { } equipment || string.IsNullOrWhiteSpace(request.Cause))
         {
@@ -23,6 +23,24 @@ public sealed partial class EquipmentModule
             return;
         }
 
+        // Only preconfigured availability rules can use the legacy cause-based payload.
+        if (!add && request.Decision is { } decision)
+        {
+            var incident = equipment.FaultHistory?.SingleOrDefault(f => f.Id == decision.Id);
+            if (!ValidDecision(command, decision, incident) || request.Equipment != decision.Equipment ||
+                request.Chamber != decision.Chamber || request.Cause != decision.Cause ||
+                request.RecoveryReason != decision.Reason)
+            {
+                draft.Reject("Stale or invalid recovery decision.");
+                return;
+            }
+        }
+        else if (!add && _productionMode && !(command.Phase == EventPhase.Availability &&
+            (command.Source == "gate3b-scenario" || command.Source == "engineering-scenario" && command.CausationId != null)))
+        {
+            draft.Reject("A confirmed fault instance decision is required.");
+            return;
+        }
         var priorFaults = chamber?.Faults ?? equipment.Faults;
         if (priorFaults.Contains(request.Cause, StringComparer.Ordinal) == add)
         {
@@ -32,6 +50,12 @@ public sealed partial class EquipmentModule
         var faults = add
             ? priorFaults.Add(request.Cause).Sort(StringComparer.Ordinal)
             : priorFaults.Remove(request.Cause);
+        if (!add)
+        {
+            var proposed = chamber is null ? equipment with { Faults = faults } : equipment with
+                { Chambers = equipment.Chambers.Replace(chamber, chamber with { Faults = faults }) };
+            if (RejectUnsafeUnlock(proposed, view, draft)) return;
+        }
         if (chamber is null)
         {
             equipment = equipment with { Faults = faults };
@@ -47,12 +71,33 @@ public sealed partial class EquipmentModule
 
         if (_productionMode)
         {
+            TrackFault(command, request, view, draft, equipment, add);
             var alarm = new AlarmObservation(request.Equipment, request.Chamber, request.Cause, add,
                 checked(view.StateVersion + 1), view.Now);
             _reportPublisher?.StageReport(view, draft, new EquipmentNotification(
                 FormattableString.Invariant($"alarm/{request.Equipment.Value}/{alarm.Version}")) { Alarm = alarm });
         }
+        ReconcileWork(request, equipment, view, draft, add);
+    }
+
+    private void ReconcileWork(SetFault request, EquipmentState equipment, IReadView view, ITransitionDraft draft, bool add)
+    {
         var jobs = ReadJobs(view, request.Equipment);
+        if (!add && _productionMode && RecoveryBlock(equipment, jobs, view) != null) return;
+        if (jobs.Active is { Stage: { } stage } staged &&
+            (request.Chamber is null || request.Chamber == staged.Chamber) &&
+            (add && !stage.IsPaused || !add && stage.IsPaused && equipment.CanAcceptWork &&
+             equipment.Chambers.Any(c => c.Definition.Id == staged.Chamber && c.IsUsable)))
+        {
+            var revised = staged with
+            {
+                Version = checked(staged.Version + 1),
+                Stage = add ? stage with { Remaining = TimeLeft(stage.Due, view.Now), IsPaused = true }
+                            : stage with { Due = view.Now + stage.Remaining, IsPaused = false }
+            };
+            ChangeJobs(view, draft, request.Equipment, jobs with { Active = revised }, JobChangedFact);
+            if (!add) ScheduleJob(draft, request.Equipment, revised, revised.Stage.Due);
+        }
         var interruptedJob = !_productionMode && add && jobs.Active is { } active &&
             (request.Chamber is null || request.Chamber == active.Chamber) ? active : null;
         foreach (var target in equipment.Chambers)
@@ -113,7 +158,8 @@ public sealed partial class EquipmentModule
         {
             if (robot.Transfer is not { } transfer)
                 continue;
-            if (request.Chamber is { } affected && !IsChamberLocation(transfer.Destination, request.Equipment, affected))
+            if (request.Chamber is { } affected && !IsChamberLocation(transfer.Destination, request.Equipment, affected) &&
+                !(_productionMode && jobs.Active?.Chamber == affected))
                 continue;
 
             if (add && !transfer.IsPaused)
@@ -128,7 +174,9 @@ public sealed partial class EquipmentModule
                     new RobotChanged(request.Equipment, robot with { Transfer = paused }));
             }
             else if (!add && transfer.IsPaused && equipment.CanAcceptWork &&
-                DestinationChamberCanReceive(equipment, transfer.Destination))
+                DestinationChamberCanReceive(equipment, transfer.Destination) &&
+                (!_productionMode || jobs.Active?.Chamber is not { } assigned ||
+                 equipment.Chambers.Any(c => c.Definition.Id == assigned && c.IsUsable)))
             {
                 var resumed = transfer with
                 {
@@ -138,7 +186,7 @@ public sealed partial class EquipmentModule
                 };
                 Publish(draft, EquipmentFacts.WaferTransferResumed, request.Equipment,
                     new RobotChanged(request.Equipment, robot with { Transfer = resumed }));
-                ScheduleTransferFinish(draft, request.Equipment, robot.Definition.Id, resumed);
+                ScheduleTransferFinish(draft, request.Equipment, robot.Definition.Id, resumed, robot.Definition.TrajectorySegments);
             }
         }
     }
@@ -174,7 +222,10 @@ public sealed partial class EquipmentModule
             request.Robot.Value, request.EffectorSlot);
         var transfer = new WaferTransfer(command.CommandId, request.Wafer, effector, request.To,
             $"equipment-wafer/{command.CommandId}", 1, checked(wafer.Version + 1),
-            view.Now + robot.Definition.TransferDuration, robot.Definition.TransferDuration, false);
+            view.Now + robot.Definition.TransferDuration, robot.Definition.TransferDuration, false)
+        {
+            Source = equipment.Definition.Modules.Any(m => m.StageDuration.HasValue) ? request.From : null
+        };
         var move = new WaferMove(request.Wafer, request.From, effector, wafer.Version);
         if (_material.BeginWaferTransfer(view, draft, move, transfer.Destination, transfer.ReservationId) is { } error)
         {
@@ -185,7 +236,7 @@ public sealed partial class EquipmentModule
         Publish(draft, EquipmentFacts.WaferTransferStarted, request.Equipment,
             new RobotChanged(request.Equipment, robot with { Transfer = transfer }));
         RecordWaferObservation(view, draft, request.Equipment, move);
-        ScheduleTransferFinish(draft, request.Equipment, request.Robot, transfer);
+        ScheduleTransferFinish(draft, request.Equipment, request.Robot, transfer, robot.Definition.TrajectorySegments);
     }
 
     private void CompleteTransfer(FinishWaferTransfer request, IReadView view, ITransitionDraft draft)
@@ -247,9 +298,38 @@ public sealed partial class EquipmentModule
         equipment.Chambers.Any(chamber => chamber.Definition.Id.Value == destination.Position &&
             chamber.IsUsable && chamber.Work is null);
 
+    private sealed record MotionSample(EquipmentId Equipment, RobotId Robot, string Operation, long Version, SimTime At);
+
     private static void ScheduleTransferFinish(ITransitionDraft draft, EquipmentId equipment, RobotId robot,
-        WaferTransfer transfer) => Schedule(draft, EquipmentCommands.CompleteTransfer, equipment,
+        WaferTransfer transfer, int? segments)
+    {
+        Schedule(draft, EquipmentCommands.CompleteTransfer, equipment,
             new FinishWaferTransfer(equipment, robot, transfer.OperationId, transfer.Version), transfer.Due);
+        if (transfer.Source is null) return;
+        // Bounded trajectory samples on the simulated clock, independent of the display speed.
+        var duration = transfer.Remaining.Microseconds;
+        var count = Math.Min(segments ?? 20, duration);
+        for (long i = 1; i < count; i++)
+        {
+            var offset = duration / count * i + duration % count * i / count;
+            var at = new SimTime(transfer.Due.Microseconds - duration + offset);
+            Schedule(draft, EquipmentCommands.SampleTransfer, equipment,
+                new MotionSample(equipment, robot, transfer.OperationId, transfer.Version, at), at);
+        }
+    }
+
+    private static void SampleTransfer(CommandEnvelope command, IReadView view, ITransitionDraft draft)
+    {
+        var sample = ReadPayload<MotionSample>(command);
+        var robot = Read(view, sample.Equipment)?.Robots.SingleOrDefault(r => r.Definition.Id == sample.Robot);
+        if (command.CausationId is null || sample.At != view.Now ||
+            robot?.Transfer is not { IsPaused: false, Source: not null } transfer ||
+            sample.Operation != transfer.OperationId || sample.Version != transfer.Version || view.Now >= transfer.Due)
+            return;
+        var next = transfer with { Remaining = TimeLeft(transfer.Due, view.Now) };
+        Publish(draft, EquipmentFacts.TransferProgress, sample.Equipment,
+            new RobotChanged(sample.Equipment, robot with { Transfer = next }));
+    }
 
     private static SimDuration TimeLeft(SimTime due, SimTime now) =>
         new(Math.Max(0, due.Microseconds - now.Microseconds));

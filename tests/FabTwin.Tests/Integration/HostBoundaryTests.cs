@@ -301,6 +301,36 @@ public sealed class HostBoundaryTests
         }
     }
 
+    [Fact]
+    public async Task RetriedTerminalJobAfterSettlementCannotDuplicateAnyManufacturingEffect()
+    {
+        using var fixture = new IntegrationFixture();
+        var facts = await Run(fixture, new(new(1), new(20), true)
+        {
+            Faults = new(CompletionDelay:new(80),CompletionDeadline:new(10)) { RetransmitCompletionAfter = new(140) }
+        });
+        var reports = facts.Where(f => f.Type == "HostReportReceived")
+            .Select(f => (Fact:f, Message:CanonicalJson.Deserialize<EquipmentNotification>(f.Payload)))
+            .Where(r=>r.Message.Job?.Status == ControlJobStatus.Completed).ToArray();
+        Assert.Equal(2, reports.Length);
+        Assert.NotEqual(reports[0].Message.MessageId, reports[1].Message.MessageId);
+        Assert.Equal(CanonicalJson.Hash(reports[0].Message.Job!), CanonicalJson.Hash(reports[1].Message.Job!));
+        var process = Assert.Single(reports[1].Message.Job!.ProcessJobs);
+        Assert.Equal(ProcessJobStatus.Completed, process.Status);
+        Assert.Equal(2, process.Processed.Distinct().Count());
+        Assert.Equal(2, process.ProcessingRuns!.Value.Distinct().Count());
+        var closed = Assert.Single(facts, f=>f.Type==MesModule.VisitCompletedFact);
+        Assert.True(reports[1].Fact.OccurredAt > closed.OccurredAt);
+        Assert.Equal(2, facts.Count(f=>f.Type==EquipmentFacts.ProcessingCompleted));
+        Assert.Single(facts, IsRevoke);
+        Assert.DoesNotContain(facts, f=>f.OccurredAt > closed.OccurredAt &&
+            f.Module is "mes" or "material" or "mcs" or "equipment");
+        var deliveries = JsonlJournal.Read(fixture.At("injection.jsonl")).Entries
+            .Select(x=>x.Record.Trigger?.Command).Where(c=>c?.Type=="eap.report" &&
+                CanonicalJson.Deserialize<EquipmentNotification>(c.Payload).Job?.Status==ControlJobStatus.Completed).ToArray();
+        Assert.Equal(3, deliveries.Length);
+    }
+
     private static async Task<Fact[]> Run(IntegrationFixture fixture, EapLink link, int expected = 0, string commands = "commands: []")
     {
         var config = File.ReadAllLines(Scenario);

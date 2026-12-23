@@ -1,0 +1,359 @@
+{
+  "base": "6b8f582cf826faea25eb95262fd658c023c9e0de",
+  "scope": "implementation self-review, no third-party attestation",
+  "files": [
+    {
+      "path": "src/FabTwin.Cli/Gate3bAudit.cs",
+      "sha256": "bee84a7b87c450714d9b1a81e8a643a378c0385ed36a4074f784c6b5e71e61d0",
+      "matchesRecheck": true
+    },
+    {
+      "path": "src/FabTwin.Cli/LiveOperations.cs",
+      "sha256": "3ca8de4b711d59dcc01b51b280c6c770f5900e26b5a39006e0f7147f617dad8b",
+      "matchesRecheck": true
+    },
+    {
+      "path": "src/FabTwin.Equipment/EquipmentJobs.cs",
+      "sha256": "fb99d71e9ddf3be229cf52e344cc55d2a650cf4d4542780d6627719b5d928904",
+      "matchesRecheck": true
+    },
+    {
+      "path": "src/FabTwin.Equipment/EquipmentModels.cs",
+      "sha256": "128d717d172b94802b9831f8fbf6b312dcb031e6610dd5fdf3eed114280b4788",
+      "matchesRecheck": true
+    },
+    {
+      "path": "src/FabTwin.Equipment/EquipmentModule.cs",
+      "sha256": "fd7beaf1bf63faeb6c4bf5e5c8903945757e0833a30e60b4145286624d5122f9",
+      "matchesRecheck": true
+    },
+    {
+      "path": "src/FabTwin.Equipment/EquipmentReducer.cs",
+      "sha256": "6da00b1c4cd76502969036941b948d9d6c61930b984873b0919ece80b093bfaf",
+      "matchesRecheck": true
+    },
+    {
+      "path": "src/FabTwin.Equipment/EquipmentResources.cs",
+      "sha256": "df7509c3b1fcb65ac279cb78bd8dbf38eb4baccae4af2d36a59d30451405c483",
+      "matchesRecheck": true
+    },
+    {
+      "path": "src/FabTwin.Equipment/FaultPolicy.cs",
+      "sha256": "d4986d56db288f7264b50dc0271a957ae3bd46b7cdfa6ecccd61b374cfa2389d",
+      "matchesRecheck": true
+    },
+    {
+      "path": "src/FabTwin.Server/LiveSession.cs",
+      "sha256": "ad15acabcf2de8504ef0ecc68f87a0baa758af9cfa8ffeae5eaf9d7b86c9ebe9",
+      "matchesRecheck": true
+    },
+    {
+      "path": "src/FabTwin.Server/Program.cs",
+      "sha256": "ae64808b3520d35d40211cec8aa8c1f826af98b7f5c4d9b08b2e860372c105d3",
+      "matchesRecheck": true
+    },
+    {
+      "path": "frontend/src/live/FaultCenter.tsx",
+      "sha256": "310659e1392a5e061fb56e096d51059c7d47a04ca7ce942681b19a057d5b6350",
+      "matchesRecheck": true
+    },
+    {
+      "path": "frontend/src/live/language.tsx",
+      "sha256": "8aea97676dbc8b3b9997cb30500753c8c16688ab36680dd869e5cab43251ac0d",
+      "matchesRecheck": true
+    },
+    {
+      "path": "frontend/src/live/LiveStudio.tsx",
+      "sha256": "f262a33b843ab04d6a8c39c7f266ddff39e4d327897d3c74846907ab8886d4bc",
+      "matchesRecheck": true
+    },
+    {
+      "path": "frontend/src/live/Operations.tsx",
+      "sha256": "04100f9392f33377a5147d231ba72a11c80593b8775c2c2dd1326fe0b277c459",
+      "matchesRecheck": true
+    },
+    {
+      "path": "frontend/src/live/project.ts",
+      "sha256": "236db145b3696fc5e0e66c043272e9bb4736ee7deebb4619733ffad22a2da7b3",
+      "matchesRecheck": true
+    },
+    {
+      "path": "frontend/src/live/ToolInterior.tsx",
+      "sha256": "aae8987b815261f9deb9613f9b9dbf57bcf0b54613ae9542d014db232990e42e",
+      "matchesRecheck": true
+    },
+    {
+      "path": "frontend/scripts/fault-center.mjs",
+      "sha256": "397f7fb41301d88f24f51dafae1b7e1ec48d4adcf0e404f5f5bf9f96442005e4",
+      "matchesRecheck": true
+    },
+    {
+      "path": "frontend/tests/recovery.test.mjs",
+      "sha256": "e101ae20de923d3ecbe3e0799f0bc492bf8ca807971efaacd2dc8ad3ba93a5ad",
+      "matchesRecheck": true
+    },
+    {
+      "path": "tests/FabTwin.Tests/Integration/LiveOperationsTests.cs",
+      "sha256": "047085433d0594d88b72aba1e935aa463d764eab8fa307803c586c326d060d6c",
+      "matchesRecheck": true
+    },
+    {
+      "path": "scripts/Check-EquipmentEvidence.mjs",
+      "sha256": "8c25a5f7934ca44bde2a9d952e05f0739ce11d6b0247fff255f11cf15511c95c",
+      "matchesRecheck": true
+    },
+    {
+      "path": "scripts/FaultChecks.mjs",
+      "sha256": "16c03574d6da2daa22d50d3ed6ef5288350006a37678f4ebc25c0e18be4a5b3f",
+      "matchesRecheck": true
+    },
+    {
+      "path": "scripts/Measure-Gate3dR.mjs",
+      "sha256": "b832f8755e07f6114daa7e8cbe20af691f976ec3b220e42663b4e11dd4ae972e",
+      "matchesRecheck": true
+    },
+    {
+      "path": "scripts/Verify-Gate3dR.ps1",
+      "sha256": "be43ddca6c9af29ba713c3165a9cbb161b04474e084f85796a0251bca7ee4624",
+      "matchesRecheck": true
+    },
+    {
+      "path": "scenarios/acceptance/gate3dr_compact.yaml",
+      "sha256": "9a247acaa133a35f58374a1f8a55e403db7bd636deb289a968cd356bf5e65487",
+      "matchesRecheck": true
+    },
+    {
+      "path": "scenarios/acceptance/gate3dr_full_foup.yaml",
+      "sha256": "93c34c97e2263504675b6da10dbd4ec28f73ce83c49b083209a66e7f1a16ca1d",
+      "matchesRecheck": true
+    }
+  ],
+  "independentChecks": [
+    {
+      "id": "INV-3DR-01",
+      "label": "registered wafer identities",
+      "positive": true,
+      "mutationDetected": true
+    },
+    {
+      "id": "INV-3DR-02",
+      "label": "exclusive physical slots",
+      "positive": true,
+      "mutationDetected": true
+    },
+    {
+      "id": "INV-3DR-03",
+      "label": "reservation owner",
+      "positive": true,
+      "mutationDetected": true
+    },
+    {
+      "id": "INV-3DR-04",
+      "label": "effector custody",
+      "positive": true,
+      "mutationDetected": true
+    },
+    {
+      "id": "INV-3DR-05",
+      "label": "B remains after A",
+      "positive": true,
+      "mutationDetected": true
+    },
+    {
+      "id": "INV-3DR-06",
+      "label": "no movement under interlock",
+      "positive": true,
+      "mutationDetected": true
+    },
+    {
+      "id": "INV-3DR-07",
+      "label": "preserve remaining time",
+      "positive": true,
+      "mutationDetected": true
+    },
+    {
+      "id": "INV-3DR-08",
+      "label": "old completion has no effect",
+      "positive": true,
+      "mutationDetected": true
+    },
+    {
+      "id": "INV-3DR-09",
+      "label": "settlement and process count",
+      "positive": true,
+      "mutationDetected": true
+    },
+    {
+      "id": "INV-3DR-10",
+      "label": "host cannot move wafer during hold",
+      "positive": true,
+      "mutationDetected": true
+    },
+    {
+      "id": "INV-3DR-11",
+      "label": "commit projection",
+      "positive": true,
+      "mutationDetected": true
+    },
+    {
+      "id": "INV-3DR-12",
+      "label": "restore state",
+      "positive": true,
+      "mutationDetected": true
+    },
+    {
+      "id": "INV-3DR-13",
+      "label": "history is read only",
+      "positive": true,
+      "mutationDetected": true
+    },
+    {
+      "id": "INV-3DR-14",
+      "label": "speed-independent final state",
+      "positive": true,
+      "mutationDetected": true
+    },
+    {
+      "id": "INV-3DR-15",
+      "label": "identified recovery owner",
+      "positive": true,
+      "mutationDetected": true
+    },
+    {
+      "id": "INV-3DR-16",
+      "label": "legal progress",
+      "positive": true,
+      "mutationDetected": true
+    }
+  ],
+  "earlierSix": {
+    "id": "6dfad593f0d54b3390cd34dc7d98590e",
+    "commit": 30874,
+    "bytes": 359113697,
+    "sha256": "58de8a377ce3ee0cd099f0f92fbfaa5513d73dd1c2e67c144ef52fd48cf43e50",
+    "stateHash": "319a3c87c1c317c23faf0d26e8febfc8d0c3b164a7848a2e33dfca3ef36d3bce",
+    "audit": true,
+    "replayAudit": true,
+    "domainMetricsEqual": true,
+    "production": {
+      "admittedLotCount": 6,
+      "releasedLotCount": 6,
+      "completedLotCount": 6,
+      "heldLotCount": 0,
+      "failedLotCount": 0,
+      "cancelledLotCount": 0,
+      "wip": 0,
+      "completedWaferCount": 150,
+      "waferThroughputPerVirtualHour": 33750000,
+      "averageLotCycleMicroseconds": 3968.6666666666665,
+      "lastLotCompletionMicroseconds": 4685,
+      "operationVisitCount": 72,
+      "completedOperationVisitCount": 72,
+      "averageOperationVisitCycleMicroseconds": 330.72222222222223,
+      "linkedProcessingRunCount": 1800
+    }
+  },
+  "trajectory": [
+    {
+      "scenario": "gate3d_internal_transfer",
+      "trial": 0,
+      "commits": 431,
+      "facts": 470,
+      "bytes": 1287911,
+      "sim": 1749.1094,
+      "audit": 623.4449,
+      "hash": "4dcd970b681d7e93ca4f6c65e90c58fe1ce5a662dbd1adf940900d89cf5fccae"
+    },
+    {
+      "scenario": "gate3dr_compact",
+      "trial": 0,
+      "commits": 287,
+      "facts": 326,
+      "bytes": 839228,
+      "sim": 1347.9254,
+      "audit": 616.5242,
+      "hash": "c29c7bc078a03fad76559694cb663b56bb08a44f415b79464c94dbc0c81ac1ec"
+    },
+    {
+      "scenario": "gate3d_internal_transfer",
+      "trial": 1,
+      "commits": 431,
+      "facts": 470,
+      "bytes": 1287911,
+      "sim": 1648.2275,
+      "audit": 661.9806,
+      "hash": "4dcd970b681d7e93ca4f6c65e90c58fe1ce5a662dbd1adf940900d89cf5fccae"
+    },
+    {
+      "scenario": "gate3dr_compact",
+      "trial": 1,
+      "commits": 287,
+      "facts": 326,
+      "bytes": 839228,
+      "sim": 1352.6435,
+      "audit": 630.0872,
+      "hash": "c29c7bc078a03fad76559694cb663b56bb08a44f415b79464c94dbc0c81ac1ec"
+    },
+    {
+      "scenario": "gate3d_internal_transfer",
+      "trial": 2,
+      "commits": 431,
+      "facts": 470,
+      "bytes": 1287911,
+      "sim": 1682.3576,
+      "audit": 612.2423,
+      "hash": "4dcd970b681d7e93ca4f6c65e90c58fe1ce5a662dbd1adf940900d89cf5fccae"
+    },
+    {
+      "scenario": "gate3dr_compact",
+      "trial": 2,
+      "commits": 287,
+      "facts": 326,
+      "bytes": 839228,
+      "sim": 1353.7814,
+      "audit": 623.291,
+      "hash": "c29c7bc078a03fad76559694cb663b56bb08a44f415b79464c94dbc0c81ac1ec"
+    }
+  ],
+  "history": {
+    "commit": 15000,
+    "audit": true,
+    "elapsedMs": 162624,
+    "peakWorkingSet": 2705596416,
+    "bytes": 3153426,
+    "cpuSeconds": 172.9375
+  },
+  "browser": [
+    {
+      "order": "AB",
+      "id": "d8df999659544410b813bbc81626271d",
+      "status": "Completed",
+      "errors": 0
+    },
+    {
+      "order": "BA",
+      "id": "ec823fa72df4427e8c31157c86af53a4",
+      "status": "Completed",
+      "errors": 0
+    }
+  ],
+  "tests": {
+    "backend": {
+      "total": 327,
+      "passed": 327,
+      "skipped": 0,
+      "failed": 0,
+      "log": "confirmed.trx"
+    },
+    "frontend": {
+      "passed": 28,
+      "failed": 0,
+      "log": "inspector-tests.log"
+    },
+    "restrictedRun": {
+      "passed": 294,
+      "failed": 33,
+      "log": "backend.trx"
+    }
+  }
+}

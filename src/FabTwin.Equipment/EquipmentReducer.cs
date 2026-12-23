@@ -27,6 +27,17 @@ public sealed class EquipmentReducer : IStateReducer
         var equipment = state.Get(key) is { } value ? CanonicalJson.Deserialize<EquipmentState>(value) :
             throw new InvalidDataException($"Unknown equipment '{id.Value}'.");
 
+        if (fact.Type == EquipmentModule.FaultRecorded)
+        {
+            var item = CanonicalJson.Deserialize<FaultInstance>(fact.Payload);
+            var history = equipment.FaultHistory ?? [];
+            var old = history.SingleOrDefault(f => f.Id == item.Id);
+            if (item.Equipment != id || item.Version != (old?.Version ?? 0) + 1 ||
+                old is not null && (old.ClearedAt != null || old.Cause != item.Cause ||
+                old.Chamber != item.Chamber || old.RaisedAt != item.RaisedAt))
+                throw new InvalidDataException("Invalid fault instance or revision.");
+            return state.Set(key, Encode(equipment with { FaultHistory = old is null ? history.Add(item) : history.Replace(old, item) }));
+        }
         if (fact.Type == EquipmentModule.CarrierVerifiedFact)
         {
             var verification = CanonicalJson.Deserialize<EquipmentModule.CarrierVerification>(fact.Payload);
@@ -52,7 +63,7 @@ public sealed class EquipmentReducer : IStateReducer
                 or EquipmentFacts.ProcessingCompleted or EquipmentFacts.ChamberFaultRaised or EquipmentFacts.ChamberFaultCleared
                 or EquipmentFacts.WorkPaused or EquipmentFacts.WorkResumed or EquipmentModule.JobWorkAbortedFact
                 or EquipmentModule.ServiceStartedFact or EquipmentModule.ServiceCompletedFact => UpdateChamber(equipment, fact),
-            EquipmentFacts.WaferTransferStarted or EquipmentFacts.WaferTransferCompleted
+            EquipmentFacts.WaferTransferStarted or EquipmentFacts.WaferTransferCompleted or EquipmentFacts.TransferProgress
                 or EquipmentFacts.WaferTransferPaused or EquipmentFacts.WaferTransferResumed => UpdateRobot(equipment, fact),
             EquipmentFacts.EquipmentFaultChanged => equipment with
             {

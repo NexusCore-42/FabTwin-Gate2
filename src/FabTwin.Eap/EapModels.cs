@@ -25,6 +25,8 @@ public sealed record LinkFaults(string? DropCompletionFor = null, SimDuration? C
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public MonitoringBudget? Monitoring { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SimDuration? RetransmitCompletionAfter { get; init; }
 }
 
 public sealed record MonitoringBudget(SimDuration Interval, int MaximumAttempts, SimDuration Total);

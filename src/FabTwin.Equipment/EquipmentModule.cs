@@ -27,8 +27,8 @@ public sealed partial class EquipmentModule : ICommandHandler
         _productionMode = productionMode;
         string[] types = [
             EquipmentCommands.Configure, EquipmentCommands.Setup, EquipmentCommands.Start, EquipmentCommands.Finish,
-            EquipmentCommands.Fault, EquipmentCommands.Recover, EquipmentCommands.BeginTransfer,
-            EquipmentCommands.CompleteTransfer, EquipmentCommands.ChangeControl, EquipmentCommands.ChangeMaintenance, AdvanceJobCommand,
+            Acknowledge, EquipmentCommands.Fault, EquipmentCommands.Recover, EquipmentCommands.BeginTransfer,
+            EquipmentCommands.CompleteTransfer, EquipmentCommands.SampleTransfer, EquipmentCommands.ChangeControl, EquipmentCommands.ChangeMaintenance, AdvanceJobCommand,
             BehaviorCommands.Join, BehaviorCommands.Evaluate, BehaviorCommands.Sample, BehaviorCommands.FinishSample,
             BehaviorCommands.RecoverSample, BehaviorCommands.Service
         ];
@@ -61,10 +61,12 @@ public sealed partial class EquipmentModule : ICommandHandler
                 case EquipmentCommands.Setup: Setup(command, ReadPayload<SetupChamber>(command), view, draft); break;
                 case EquipmentCommands.Start: Start(command, ReadPayload<StartProcessing>(command), view, draft); break;
                 case EquipmentCommands.Finish: Finish(ReadPayload<FinishChamberWork>(command), view, draft); break;
-                case EquipmentCommands.Fault: ChangeFault(ReadPayload<SetFault>(command), view, draft, add: true); break;
-                case EquipmentCommands.Recover: ChangeFault(ReadPayload<SetFault>(command), view, draft, add: false); break;
+                case Acknowledge: AcknowledgeFault(command, view, draft); break;
+                case EquipmentCommands.Fault: ChangeFault(command, ReadPayload<SetFault>(command), view, draft, add: true); break;
+                case EquipmentCommands.Recover: ChangeFault(command, ReadPayload<SetFault>(command), view, draft, add: false); break;
                 case EquipmentCommands.BeginTransfer: BeginTransfer(command, ReadPayload<TransferWafer>(command), view, draft); break;
                 case EquipmentCommands.CompleteTransfer: CompleteTransfer(ReadPayload<FinishWaferTransfer>(command), view, draft); break;
+                case EquipmentCommands.SampleTransfer: SampleTransfer(command, view, draft); break;
                 case EquipmentCommands.ChangeControl: ChangeControl(ReadPayload<SetEquipmentControl>(command), view, draft); break;
                 case EquipmentCommands.ChangeMaintenance: ChangeMaintenance(ReadPayload<SetEquipmentMaintenance>(command), view, draft); break;
                 case AdvanceJobCommand: PlanJobStep(command, ReadPayload<AdvanceJob>(command), view, draft); break;
@@ -119,12 +121,19 @@ public sealed partial class EquipmentModule : ICommandHandler
         if (definition.LoadPorts.Any(port => port is null || !Unique(port.Id.Value) || !Enum.IsDefined(port.AccessMode)))
             return "Each load port requires a unique module ID and valid access mode.";
         if (definition.Robots.Any(robot => robot is null || !Unique(robot.Id.Value) || robot.EndEffectors <= 0 ||
-            robot.TransferDuration.Microseconds == 0))
+            robot.TransferDuration.Microseconds == 0 || robot.TrajectorySegments is < 1 or > 20))
             return "Each robot requires a unique module ID, positive end effector count and positive transfer duration.";
         if (definition.Modules.Any(module => module is null || !Unique(module.Id) || module.Capacity <= 0 ||
             module.Kind is not (WaferLocationKind.BufferSlot or WaferLocationKind.LoadLockSlot or
                 WaferLocationKind.TransferModuleSlot or WaferLocationKind.MetrologyStage or WaferLocationKind.Quarantine)))
             return "Internal storage requires a supported location kind, unique module ID and positive capacity.";
+        var stages = definition.Modules.Where(m => m.StageDuration.HasValue).ToArray();
+        if (stages.Length > 0 && (stages.Length != 2 ||
+            stages.Count(m => m.Kind == WaferLocationKind.LoadLockSlot) != 1 ||
+            stages.Count(m => m.Kind == WaferLocationKind.BufferSlot) != 1 ||
+            stages.Any(m => m.StageDuration!.Value.Microseconds <= 0) ||
+            stages.Any(m => m.Kind == WaferLocationKind.LoadLockSlot && m.Capacity != 1)))
+            return "Serial wafer handling requires one timed buffer and one single-slot timed load lock with positive durations.";
         return ValidateBehavior(definition);
     }
 
@@ -204,8 +213,7 @@ public sealed partial class EquipmentModule : ICommandHandler
         }
 
         var material = _material.Read(view);
-        if (request.Wafers.Any(wafer =>
-                !IsChamberLocation(material.FindWafer(wafer)?.Location, request.Equipment, request.Chamber)) ||
+        if (ChamberEvidence(equipment, chamber, request.Wafers, material) != null ||
             equipment.Robots.Any(robot => IsChamberLocation(robot.Transfer?.Destination, request.Equipment, request.Chamber)))
         {
             draft.Reject("A wafer is not in the chamber or a transfer is still pending.");
@@ -232,6 +240,12 @@ public sealed partial class EquipmentModule : ICommandHandler
             return;
         }
 
+        if (work.Kind == ChamberWorkKind.Process &&
+            ChamberEvidence(equipment, chamber, work.Wafers, _material.Read(view)) is { } invalid)
+        {
+            draft.Reject(invalid);
+            return;
+        }
         if (work.Kind == ChamberWorkKind.Service)
         {
             FinishService(view, draft, request.Equipment, chamber);
@@ -266,28 +280,46 @@ public sealed partial class EquipmentModule : ICommandHandler
         ContinueJob(view, draft, request.Equipment, work.OperationId, work.Wafers);
     }
 
-    private static void ChangeControl(SetEquipmentControl request, IReadView view, ITransitionDraft draft)
+    private void ChangeControl(SetEquipmentControl request, IReadView view, ITransitionDraft draft)
     {
-        if (Read(view, request.Equipment) is null || !Enum.IsDefined(request.Control))
+        if (Read(view, request.Equipment) is not { } equipment || !Enum.IsDefined(request.Control) ||
+            _productionMode && request.Control == EquipmentControl.Local && Moving(equipment, view))
         {
             draft.Reject("Unknown equipment or control state.");
             return;
         }
+        if (request.Control == EquipmentControl.Remote &&
+            RejectUnsafeUnlock(equipment with { Control = request.Control }, view, draft)) return;
         Publish(draft, EquipmentFacts.ControlChanged, request.Equipment, request);
+        if (_productionMode && request.Control == EquipmentControl.Remote)
+            ReconcileWork(new(request.Equipment, null, "Control restored"), equipment with { Control = request.Control }, view, draft, false);
     }
 
-    private static void ChangeMaintenance(SetEquipmentMaintenance request, IReadView view, ITransitionDraft draft)
+    private void ChangeMaintenance(SetEquipmentMaintenance request, IReadView view, ITransitionDraft draft)
     {
         var equipment = Read(view, request.Equipment);
         if (equipment is null || !Enum.IsDefined(request.Maintenance) ||
             request.Maintenance == EquipmentMaintenance.Active &&
-            (equipment.Chambers.Any(chamber => chamber.Work is not null) || equipment.Robots.Any(robot => robot.Transfer is not null) ||
-                ReadJobs(view, request.Equipment).Active is not null || IsSpecialBusy(ReadBehavior(view, request.Equipment))))
+            (Moving(equipment, view) || !_productionMode && ReadJobs(view, request.Equipment).Active is not null))
         {
             draft.Reject("Maintenance state cannot be changed while the equipment has active work.");
             return;
         }
+        if (request.Maintenance == EquipmentMaintenance.Clear &&
+            RejectUnsafeUnlock(equipment with { Maintenance = request.Maintenance }, view, draft)) return;
         Publish(draft, EquipmentFacts.MaintenanceChanged, request.Equipment, request);
+        if (_productionMode && request.Maintenance == EquipmentMaintenance.Clear)
+            ReconcileWork(new(request.Equipment, null, "Maintenance cleared"), equipment with { Maintenance = request.Maintenance }, view, draft, false);
+    }
+
+    private static bool Moving(EquipmentState tool, IReadView view)
+    {
+        if (IsSpecialBusy(ReadBehavior(view, tool.Definition.Id)) ||
+            tool.Robots.Any(r => r.Transfer is { IsPaused: false }) ||
+            tool.Chambers.Any(c => c.Work is { IsPaused: false })) return true;
+        return ReadJobs(view, tool.Definition.Id).Active is { } job && job.Stage?.IsPaused != true &&
+            !tool.Robots.Any(r => r.Transfer?.IsPaused == true) &&
+            !tool.Chambers.Any(c => c.Work?.IsPaused == true);
     }
 
     private static bool TryFindChamber(IReadView view, ITransitionDraft draft,

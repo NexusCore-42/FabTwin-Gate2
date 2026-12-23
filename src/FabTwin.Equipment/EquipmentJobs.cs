@@ -17,9 +17,15 @@ public sealed record ProcessJob(string Id, CarrierId Carrier, string RecipeId, I
 }
 public sealed record ControlJob(string Id, CarrierId Carrier, ImmutableArray<string> ProcessJobs, ControlJobStatus Status,
     string CreatedBy, string? StartedBy = null, string? Reason = null);
-public enum JobPhase { ChooseResources, Load, Process, Return, NextWafer }
+public enum JobPhase { ChooseResources, Load, Process, Return, NextWafer, BufferIn, PumpDown, Vent, BufferOut }
+public sealed record InternalStage(WaferId Wafer, WaferLocation Location, SimTime Due, SimDuration Duration,
+    SimDuration Remaining, bool IsPaused);
 public sealed record JobExecution(string ControlId, int ProcessIndex, int WaferIndex, JobPhase Phase, long Version,
-    string? Operation = null, ChamberId? Chamber = null, RobotId? Robot = null);
+    string? Operation = null, ChamberId? Chamber = null, RobotId? Robot = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public InternalStage? Stage { get; init; }
+}
 public sealed record EquipmentJobs(ImmutableArray<ProcessJob> ProcessJobs, ImmutableArray<ControlJob> ControlJobs,
     JobExecution? Active, long Revision)
 {
@@ -116,6 +122,18 @@ public sealed partial class EquipmentModule
                 return Reject("Only a queued or running control job can be aborted.");
             if (ledger.Active is { } active && active.ControlId == control.Id)
             {
+                if (_productionMode)
+                {
+                    foreach (var robot in equipment.Robots)
+                    {
+                        if (robot.Transfer is not { } flight || flight.OperationId != active.Operation) continue;
+                        var held = flight with { IsPaused = true, EngineeringHold = true,
+                            Version = checked(flight.Version + 1),
+                            Remaining = flight.IsPaused ? flight.Remaining : TimeLeft(flight.Due, view.Now) };
+                        Publish(draft, EquipmentFacts.WaferTransferPaused, request.Equipment,
+                            new RobotChanged(request.Equipment, robot with { Transfer = held }));
+                    }
+                }
                 var chamber = equipment.Chambers.SingleOrDefault(item => item.Definition.Id == active.Chamber);
                 if (chamber?.Work is { } work && work.OperationId == active.Operation)
                 {
@@ -195,6 +213,58 @@ public sealed partial class EquipmentModule
 
         var location = new WaferLocation(WaferLocationKind.ChamberSlot, tick.Equipment.Value, chamber.Definition.Id.Value, 1);
         var effector = new WaferLocation(WaferLocationKind.RobotEndEffector, tick.Equipment.Value, robot.Definition.Id.Value, 1);
+        if (tool.Definition.Modules.Any(m => m.StageDuration.HasValue) && active.Phase is not (JobPhase.Process or JobPhase.NextWafer))
+        {
+            var buffer = tool.Definition.Modules.Single(m => m.StageDuration.HasValue && m.Kind == WaferLocationKind.BufferSlot);
+            var loadLock = tool.Definition.Modules.Single(m => m.StageDuration.HasValue && m.Kind == WaferLocationKind.LoadLockSlot);
+            WaferLocation Slot(PositionModuleDefinition module, int index = 1) =>
+                new(module.Kind, tick.Equipment.Value, module.Id, index);
+            var actual = material.FindWafer(scope.Wafer)?.Location;
+            var stage = active.Stage;
+            if (stage is not null && (stage.IsPaused || stage.Due != view.Now)) return;
+            if (active.Phase is JobPhase.BufferIn or JobPhase.BufferOut or JobPhase.PumpDown or JobPhase.Vent)
+            {
+                var module = active.Phase is JobPhase.BufferIn or JobPhase.BufferOut ? buffer : loadLock;
+                if (actual is null || actual != Slot(module, actual.Slot) || !CanHandleLocation(tool, material, actual) ||
+                    stage is not null && (stage.Location != actual || stage.Wafer != scope.Wafer))
+                {
+                    Fail("Missing physical wafer at the internal stage.");
+                    return;
+                }
+                if (stage is null)
+                {
+                    var duration = module.StageDuration!.Value;
+                    var wait = active with { Version = checked(active.Version + 1), Operation = null,
+                        Stage = new(scope.Wafer, actual, view.Now + duration, duration, duration, false) };
+                    ChangeJobs(view, draft, tick.Equipment, ledger with { Active = wait }, JobChangedFact);
+                    ScheduleJob(draft, tick.Equipment, wait, view.Now + duration);
+                    return;
+                }
+            }
+            var free = Enumerable.Range(1, buffer.Capacity).Select(i => Slot(buffer, i)).FirstOrDefault(Available);
+            var (from, to, next) = active.Phase switch
+            {
+                JobPhase.ChooseResources or JobPhase.Load => (scope.Origin, free, JobPhase.BufferIn),
+                JobPhase.BufferIn => (actual, Slot(loadLock), JobPhase.PumpDown),
+                JobPhase.PumpDown => (Slot(loadLock), location, JobPhase.Process),
+                JobPhase.Return => (location, Slot(loadLock), JobPhase.Vent),
+                JobPhase.Vent => (Slot(loadLock), free, JobPhase.BufferOut),
+                JobPhase.BufferOut => (actual, scope.Origin, JobPhase.NextWafer),
+                _ => throw new InvalidOperationException("Invalid internal route.")
+            };
+            if (from is null || actual != from || to is null || !Available(to) || !Available(effector) ||
+                robot.Transfer is not null || !HasVerifiedCarrier(tool, view, material, process.Carrier) ||
+                !CanHandleLocation(tool, material, from) || !CanHandleLocation(tool, material, to) ||
+                active.Phase is JobPhase.ChooseResources or JobPhase.Load && !Available(Slot(loadLock)))
+            {
+                Fail("Internal transfer lacks a legal source, destination or resource.");
+                return;
+            }
+            BeginTransfer(command, new(tick.Equipment, robot.Definition.Id, 1, scope.Wafer, from, to), view, draft);
+            active = active with { Stage = null };
+            Await(next);
+            return;
+        }
         switch (active.Phase)
         {
             case JobPhase.ChooseResources:

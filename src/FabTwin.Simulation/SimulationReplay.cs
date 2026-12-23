@@ -8,7 +8,8 @@ public static class SimulationReplay
         IStateReducer reducer) => Restore(checkpoint, commits, reducer, null);
 
     public static SimulationCheckpoint Restore(SimulationCheckpoint? checkpoint, IEnumerable<CommitRecord> commits,
-        IStateReducer reducer, Action<CommitRecord, SimulationState>? onApplied)
+        IStateReducer reducer, Action<CommitRecord, SimulationState>? onApplied,
+        Func<long,bool>? capture = null, Action<SimulationCheckpoint>? onCheckpoint = null)
     {
         ArgumentNullException.ThrowIfNull(commits);
         ArgumentNullException.ThrowIfNull(reducer);
@@ -18,6 +19,7 @@ public static class SimulationReplay
             var prepared = kernel.Prepare(commit, reducer, validateRecordedTrigger: true);
             kernel.Apply(commit, prepared);
             onApplied?.Invoke(commit, prepared.State);
+            if (capture?.Invoke(commit.CommitSequence) == true) onCheckpoint?.Invoke(kernel.Snapshot());
         }
         return kernel.Snapshot();
     }

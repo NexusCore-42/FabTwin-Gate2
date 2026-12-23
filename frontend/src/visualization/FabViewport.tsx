@@ -1,3 +1,4 @@
+import {useText} from "../live/language"
 import { useEffect, useRef, useState } from 'react'
 import { Box, ChevronDown, Focus, Hand, Layers3, Maximize2, Minimize2, Rotate3D, RotateCcw } from 'lucide-react'
 import type { StudioDataset } from '../adapters/contracts'
@@ -30,6 +31,7 @@ interface FabViewportProps {
 }
 
 export default function FabViewport({ data, selectedId, onSelect, focusRequest, frame, follow }: FabViewportProps) {
+  const t=useText()
   const viewportRef = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<HTMLDivElement>(null)
   const controllerRef = useRef<FabController | null>(null)
@@ -138,62 +140,62 @@ export default function FabViewport({ data, selectedId, onSelect, focusRequest, 
       data-visible-layers={(Object.keys(layers) as SceneLayer[]).filter(layer => layers[layer]).join(' ')}
       data-scene-status={status} data-fullscreen={full}
     >
-      <div className="fab-scene-toolbar" aria-label="3D viewport controls">
+      <div className="fab-scene-toolbar" aria-label={t("3D viewport controls")}>
         <div className="fab-viewport-tools">
-          <button type="button" aria-label="Orbit controls" title="Orbit controls" aria-pressed={mode === 'orbit'}
+          <button type="button" aria-label={t("Orbit controls")} title={t("Orbit controls")} aria-pressed={mode === 'orbit'}
             onClick={() => setMode('orbit')} disabled={status !== 'ready'}><Rotate3D size={16}/></button>
-          <button type="button" aria-label="Pan controls" title="Pan controls" aria-pressed={mode === 'pan'}
+          <button type="button" aria-label={t("Pan controls")} title={t("Pan controls")} aria-pressed={mode === 'pan'}
             onClick={() => setMode('pan')} disabled={status !== 'ready'}><Hand size={15}/></button>
-          <button type="button" aria-label="Focus selection" title={canFocus ? 'Focus selection' : 'The selected object has no spatial anchor'}
+          <button type="button" aria-label={t("Focus selection")} title={t(canFocus ? 'Focus selection' : 'The selected object has no spatial anchor')}
             onClick={() => controllerRef.current?.focus()} disabled={status !== 'ready' || !canFocus}><Focus size={16}/></button>
-          <button type="button" aria-label="Reset camera" title="Reset camera"
+          <button type="button" aria-label={t("Reset camera")} title={t("Reset camera")}
             onClick={() => controllerRef.current?.reset()} disabled={status !== 'ready'}><RotateCcw size={15}/></button>
         </div>
         <span className="fab-toolbar-divider" />
         <div className="fab-layer-control">
-          <button type="button" aria-label="Layers" className="fab-layer-trigger"
+          <button type="button" aria-label={t("Layers")} className="fab-layer-trigger"
             disabled={status !== 'ready'} aria-expanded={layerMenuOpen} aria-controls="fab-layer-menu" onClick={() => setLayerMenuOpen(value => !value)}>
-            <Layers3 size={15}/> <span>Layers</span> <ChevronDown size={13}/>
+            <Layers3 size={15}/> <span>{t("Layers")}</span> <ChevronDown size={13}/>
           </button>
           {layerMenuOpen &&
-            <div className="fab-layer-menu" id="fab-layer-menu" aria-label="Scene layers">
-              <button type="button" className="fab-layer-reset" onClick={() => setLayers(visibleByDefault)}>Show all layers</button>
+            <div className="fab-layer-menu" id="fab-layer-menu" aria-label={t("Scene layers")}>
+              <button type="button" className="fab-layer-reset" onClick={() => setLayers(visibleByDefault)}>{t("Show all layers")}</button>
               {(Object.keys(layerNames) as SceneLayer[]).map(layer => (
                 <div className="fab-layer-row" key={layer}>
                   <label>
                     <input type="checkbox" checked={layers[layer]}
                       onChange={event => setLayers({ ...layers, [layer]: event.target.checked })}/>
-                    {layerNames[layer]}
+                    {t(layerNames[layer])}
                   </label>
-                  <button type="button" aria-label={'Isolate ' + layerNames[layer]} title={'Isolate ' + layerNames[layer]}
-                    onClick={() => isolate(layer)}>Only</button>
+                  <button type="button" aria-label={t('Only') + ' ' + t(layerNames[layer])} title={t('Only') + ' ' + t(layerNames[layer])}
+                    onClick={() => isolate(layer)}>{t("Only")}</button>
                 </div>
               ))}
             </div>}
         </div>
         <div className="fab-camera-control">
           <Box size={15}/>
-          <select aria-label="Camera view" title="Camera view" value={cameraMode}
+          <select aria-label={t("Camera view")} title={t("Camera view")} value={cameraMode}
             onChange={event => setCameraMode(event.target.value as CameraView)} disabled={status !== 'ready'}>
-            {(Object.keys(cameraNames) as CameraView[]).map(camera => <option value={camera} key={camera}>{cameraNames[camera]}</option>)}
+            {(Object.keys(cameraNames) as CameraView[]).map(camera => <option value={camera} key={camera}>{t(cameraNames[camera])}</option>)}
           </select>
         </div>
-        <button type="button" className="fab-fullscreen" aria-label={full ? 'Exit fullscreen' : 'Enter fullscreen'}
-          title={full ? 'Exit fullscreen' : 'Enter fullscreen'} onClick={() => void toggleFullscreen()}>
+        <button type="button" className="fab-fullscreen" aria-label={t(full ? 'Exit fullscreen' : 'Enter fullscreen')}
+          title={t(full ? 'Exit fullscreen' : 'Enter fullscreen')} onClick={() => void toggleFullscreen()}>
           {full ? <Minimize2 size={16}/> : <Maximize2 size={16}/>}
         </button>
       </div>
       <div className="fab-scene-stage">
         <div ref={sceneRef} className="fab-canvas-slot"/>
         <div className="fab-scene-tags">
-          <span className="fab-schematic-tag"><Box size={13}/> Schematic layout</span>
+          <span className="fab-schematic-tag"><Box size={13}/> {t("Schematic layout")}</span>
         </div>
-        <div className="fab-projected-labels" aria-label="Selectable scene objects">
+        <div className="fab-projected-labels" aria-label={t("Selectable scene objects")}>
           {data.objects.filter(object => labelKinds.has(object.kind)).map(object => (
             <button key={object.id} type="button" hidden
               className={'fab-scene-label fab-scene-label--' + object.kind}
-              aria-label={'Select 3D object ' + object.name.toUpperCase()}
-              title={object.name + (object.status ? ' · ' + object.status : '')}
+              aria-label={t('Select 3D object') + ' ' + object.name.toUpperCase()}
+              title={object.name + (object.status ? ' · ' + t(object.status) : '')}
               ref={label => { if (label) labels.current.set(object.id, label); else labels.current.delete(object.id) }}
               onClick={() => onSelect(object.id)}
             >

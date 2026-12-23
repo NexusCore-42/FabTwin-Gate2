@@ -30,8 +30,17 @@ public sealed record LoadPortDefinition(LoadPortId Id, PortAccessMode AccessMode
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public PortSensor? Sensor { get; init; }
 }
-public sealed record RobotDefinition(RobotId Id, int EndEffectors, SimDuration TransferDuration);
-public sealed record PositionModuleDefinition(string Id, WaferLocationKind Kind, int Capacity);
+public sealed record RobotDefinition(RobotId Id, int EndEffectors, SimDuration TransferDuration)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? TrajectorySegments { get; init; }
+}
+public sealed record PositionModuleDefinition(string Id, WaferLocationKind Kind, int Capacity)
+{
+    // Opt in to the serial wafer path. Passive storage retains its original contract.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SimDuration? StageDuration { get; init; }
+}
 
 public sealed record EquipmentDefinition(
     EquipmentId Id,
@@ -62,7 +71,13 @@ public sealed record LoadPortObservation(LoadPortState Port, CarrierId? Occupant
 
 public sealed record WaferTransfer(
     string OperationId, WaferId Wafer, WaferLocation Effector, WaferLocation Destination, string ReservationId,
-    long Version, long WaferVersion, SimTime Due, SimDuration Remaining, bool IsPaused);
+    long Version, long WaferVersion, SimTime Due, SimDuration Remaining, bool IsPaused)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool EngineeringHold { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public WaferLocation? Source { get; init; }
+}
 
 public sealed record RobotState(RobotDefinition Definition, WaferTransfer? Transfer);
 
@@ -71,6 +86,8 @@ public sealed record EquipmentState(
     ImmutableArray<string> Faults, ImmutableArray<ChamberState> Chambers,
     ImmutableArray<LoadPortState> LoadPorts, ImmutableArray<RobotState> Robots)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableArray<FaultInstance>? FaultHistory { get; init; }
     public static string Key(EquipmentId id) => $"equipment/{id.Value}";
 
     public EquipmentHealth Health => !Faults.IsEmpty || !Chambers.Any(chamber => chamber.IsUsable)
@@ -99,7 +116,13 @@ public sealed record StartProcessing(EquipmentId Equipment, ChamberId Chamber, s
 
 public sealed record FinishChamberWork(EquipmentId Equipment, ChamberId Chamber, string OperationId, long Version);
 
-public sealed record SetFault(EquipmentId Equipment, ChamberId? Chamber, string Cause);
+public sealed record SetFault(EquipmentId Equipment, ChamberId? Chamber, string Cause)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public FaultDecision? Decision { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RecoveryReason { get; init; }
+}
 
 public sealed record TransferWafer(
     EquipmentId Equipment, RobotId Robot, int EffectorSlot, WaferId Wafer, WaferLocation From, WaferLocation To);
@@ -120,6 +143,7 @@ public static class EquipmentCommands
     public const string Recover = "equipment.recover";
     public const string BeginTransfer = "equipment.begin-transfer";
     public const string CompleteTransfer = "equipment.complete-transfer";
+    internal const string SampleTransfer = "equipment.sample-transfer";
     public const string ChangeControl = "equipment.change-control";
     public const string ChangeMaintenance = "equipment.change-maintenance";
 }
@@ -141,6 +165,7 @@ public static class EquipmentFacts
     public const string WaferTransferCompleted = "RobotWaferTransferCompleted";
     public const string WaferTransferPaused = "RobotWaferTransferPaused";
     public const string WaferTransferResumed = "RobotWaferTransferResumed";
+    public const string TransferProgress = "RobotTransferProgress";
     public const string ControlChanged = "EquipmentControlChanged";
     public const string MaintenanceChanged = "EquipmentMaintenanceChanged";
 }
