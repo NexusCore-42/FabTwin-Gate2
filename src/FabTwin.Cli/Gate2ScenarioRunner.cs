@@ -106,8 +106,8 @@ internal static partial class Gate2ScenarioRunner
         readTimer?.Start();
         var journal = JsonlJournal.Read(journalPath);
         readTimer?.Stop();
-        if (productionMode && journal.HasIncompleteTail)
-            throw new InvalidDataException("The production journal has an incomplete tail.");
+        if (journal.HasIncompleteTail)
+            throw new InvalidDataException("The journal has an incomplete tail.");
         if (journal.Manifest.ModelVersion != modelVersion ||
             journal.Manifest.SchemaVersion != SimulationEngine.SchemaVersion ||
             journal.Manifest.KernelVersion != SimulationEngine.KernelVersion ||
@@ -202,19 +202,24 @@ internal static partial class Gate2ScenarioRunner
 
         foreach (var command in configuration.Commands)
         {
-            if (command.Type is EtchModule.Configure or EtchModule.Measure or EtchModule.Sample or EtchModule.Evaluate or RecipeModule.Publish or MaterialModule.SeedCommand or MaterialModule.AdmitCommand or LiveFaultRules.Arm or EquipmentCommands.Configure or AmhsCommands.Configure or
-                EquipmentCommands.Finish or EquipmentCommands.CompleteTransfer or "equipment.advance-job" or "amhs.advance" or "amhs.timeout" or
-                "equipment.batch.evaluate" or "equipment.metrology.finish" ||
-                command.Type.StartsWith("eap.", StringComparison.Ordinal) && command.Type != EapModule.Send &&
-                    !(production != null && command.Type == EapModule.ArmFault) ||
-                command.Type.StartsWith("fleet.", StringComparison.Ordinal) && !IsExternalFleetCommand(command.Type) ||
-                command.Type.StartsWith("mcs.", StringComparison.Ordinal) && !IsExternalMcsCommand(command.Type) ||
-                command.Type.StartsWith("mes.", StringComparison.Ordinal) &&
-                    (production is null || !IsExternalProductionCommand(command.Type)))
-                throw new ScenarioConfigurationException($"'{command.Type}' must come from the configured model or an internal timer.");
+            ValidateExternalCommand(command.Type, production != null);
             commands.Add(command);
         }
         return commands.ToImmutable();
+    }
+
+    internal static void ValidateExternalCommand(string type, bool production)
+    {
+        if (type is EtchModule.Configure or EtchModule.Measure or EtchModule.Sample or EtchModule.Evaluate or RecipeModule.Publish or MaterialModule.SeedCommand or MaterialModule.AdmitCommand or LiveFaultRules.Arm or EquipmentCommands.Configure or AmhsCommands.Configure or
+            EquipmentCommands.Finish or EquipmentCommands.CompleteTransfer or "equipment.advance-job" or "amhs.advance" or "amhs.timeout" or
+            "equipment.batch.evaluate" or "equipment.metrology.finish" ||
+            type.StartsWith("eap.", StringComparison.Ordinal) && type != EapModule.Send &&
+                !(production && type == EapModule.ArmFault) ||
+            type.StartsWith("fleet.", StringComparison.Ordinal) && !IsExternalFleetCommand(type) ||
+            type.StartsWith("mcs.", StringComparison.Ordinal) && !IsExternalMcsCommand(type) ||
+            type.StartsWith("mes.", StringComparison.Ordinal) &&
+                (!production || !IsExternalProductionCommand(type)))
+            throw new ScenarioConfigurationException($"'{type}' must come from the configured model or an internal timer.");
     }
 
     private static CommandEnvelope Seed<T>(string id, string type, string target, T payload, string source) =>

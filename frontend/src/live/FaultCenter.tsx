@@ -7,13 +7,14 @@ function Decision({work,f}:{work:Work;f:Alarm}){
   const t=useText()
   const [reason,setReason]=useState("")
   const [confirmed,setConfirmed]=useState(false)
-  const verify=!f.acknowledgedAt&&work.model.equipment.find(e=>e.definition.id.value===f.equipment.value)
-    ?.robots.some(r=>r.transfer?.custodyUnverified)
+  const tool=work.model.equipment.find(e=>e.definition.id.value===f.equipment.value)
+  const verify=!f.acknowledgedAt&&!!tool?.environment
   const disabled=!work.enabled||!reason.trim()||!confirmed||!work.actor.trim()
   const send=(action:string)=>work.send(action,{operator:work.actor,reason,confirmed,equipmentId:f.equipment.value,
     faultId:f.id,version:f.version})
   return <div className="ls-actions">
-    {verify&&<strong>{t("Verify wafer custody before acknowledgment")}</strong>}
+    {verify&&<strong>{t(tool?.environment?.permit?"Verify wafer custody before acknowledgment":"Acknowledge the cluster fault before clearing")}</strong>}
+    {f.acknowledgedAt&&<small role="status">{t("Acknowledged. Re-enter the reason and confirm clearance separately.")}</small>}
     <input aria-label={t("Reason")} placeholder={t("Reason")} value={reason} onChange={e=>setReason(e.target.value)}/>
     <label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>{work.actor} · {t("Confirm decision")}</label>
     {!f.acknowledgedAt&&<button data-action="ack-fault" disabled={disabled} onClick={()=>void send("ack-fault")}>{t("Acknowledge")}</button>}

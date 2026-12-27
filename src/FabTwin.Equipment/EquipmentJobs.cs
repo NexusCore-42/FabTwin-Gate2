@@ -31,6 +31,8 @@ public sealed record JobExecution(string ControlId, int ProcessIndex, int WaferI
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public InternalStage? Stage { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SimTime? BoundaryPausedAt { get; init; }
 }
 public sealed record EquipmentJobs(ImmutableArray<ProcessJob> ProcessJobs, ImmutableArray<ControlJob> ControlJobs,
     JobExecution? Active, long Revision)
@@ -215,7 +217,7 @@ public sealed partial class EquipmentModule
     {
         var ledger = ReadJobs(view, tick.Equipment);
         if (command.CausationId is null || ledger.Active is not { } active ||
-            active.ControlId != tick.ControlId || active.Version != tick.Version)
+            active.ControlId != tick.ControlId || active.Version != tick.Version || active.BoundaryPausedAt != null)
             return;
         var control = ledger.ControlJobs.Single(item => item.Id == active.ControlId);
         var process = ledger.ProcessJobs.Single(item => item.Id == control.ProcessJobs[active.ProcessIndex]);
@@ -409,9 +411,10 @@ public sealed partial class EquipmentModule
                     MoveIndex(active.WaferIndex-1, JobPhase.Return);
                     return;
                 }
+                // The last wafer also requires quality disposition before job closure.
+                if (process.Batch != true && BlockAfterReturn?.Invoke(command,view,draft)==true)return;
                 if (process.Batch != true && active.WaferIndex + 1 < process.Material.Length)
                 {
-                    if (BlockAfterReturn?.Invoke(command,view,draft)==true)return;
                     Next(active.ProcessIndex, active.WaferIndex + 1);
                     return;
                 }

@@ -48,7 +48,8 @@ internal sealed partial class ProtocolEndpoint
     }
 
     static readonly string[] ProcessLabels=["ChamberTemperature","ProcessPressure","RFPower","GasFlow",
-        "LastMeasuredEtchDepth","LastFdcStatus","LastSpcStatus","R2RControlMode","LastAppliedAdjustment","EffectiveRFPower"];
+        "LastMeasuredEtchDepth","LastFdcStatus","LastSpcStatus","R2RControlMode","LastAppliedAdjustment","EffectiveRFPower",
+        "ActiveWafer","SampleTimeUs","PressureValid","MeasuredWafer","MeasurementTimeUs","MeasurementValid"];
     void AppendProcess(Dictionary<int,string> values)
     {
         var state=Read<EtchState>(State,EtchState.Key);
@@ -61,7 +62,9 @@ internal sealed partial class ProtocolEndpoint
         string[] items=[Number(sample?.Temperature),Number(sample?.Pressure),Number(sample?.Rf),Number(sample?.Flow),
             Number(last?.Result?.Measured),last==null?"":string.Join(",",last.Detections.Select(d=>d.Code)),
             last?.Result?.Spc is {} spc?string.Join(",",spc.Rules):"",state.Seed.Profile.Mode,
-            Number(latest?.Input-state.Seed.Profile.Nominal),Number(latest?.Input)];
+            Number(latest?.Input-state.Seed.Profile.Nominal),Number(latest?.Input),
+            latest?.Wafer??"",Number(sample?.Time),sample==null?"":sample.Pressure==null?"0":"1",
+            last?.Wafer??"",Number(last?.Result?.Time),last==null?"":last.Result!.Measured==null?"0":"1"];
         for(int i=0;i<items.Length;i++)values.Add(1101+i,items[i]);
     }
 
@@ -102,7 +105,7 @@ internal sealed partial class ProtocolEndpoint
                 }:throw new ArgumentException()).ToArray();
                 return L(ids.Select(id=>f.Function==3?
                     values.TryGetValue(id,out var v)?A(v):L():
-                    L(U4((uint)id),A(values.ContainsKey(id)?(id>=1101?ProcessLabels[id-1101]:Labels[id-1001]):""),A(id==1013?"us":""))));
+                    L(U4((uint)id),A(values.ContainsKey(id)?(id>=1101?ProcessLabels[id-1101]:Labels[id-1001]):""),A(id is 1013 or 1112 or 1115?"us":""))));
             case (7,19) when data==null:return L(Programs().Select(r=>A(ProgramId(r))));
             case (7,5) when data is {Format:SecsFormat.ASCII}:
                 var recipe=Programs().FirstOrDefault(r=>ProgramId(r)==data.GetString());
@@ -168,8 +171,8 @@ internal sealed partial class ProtocolEndpoint
                     Event(2703,"SPC/"+run.Wafer);
                 if(fact.Type=="ProcessQualityEvaluated" && run.Result!.Decision.Reason is "MonitorOnly" or "Auto" or "Saturated" or "Step")
                     Event(2704,"R2R/"+run.Wafer);
-                if(fact.Type=="EffectiveInputBound" && run.Source!=null && run.Input!=Read<EtchState>(State,EtchState.Key)!.Seed.Profile.Nominal)
-                    Event(2705,"Applied/"+run.Wafer);
+                if(fact.Type=="EffectiveInputBound" && run.Input!=Read<EtchState>(State,EtchState.Key)!.Seed.Profile.Nominal)
+                    Event(2705,(run.Source!=null?"Applied/":"Retained/")+run.Wafer);
             }
             uint ceid=fact.Type switch {
                 EquipmentFacts.ProcessingStarted=>2301,EquipmentFacts.ProcessingCompleted=>2302,

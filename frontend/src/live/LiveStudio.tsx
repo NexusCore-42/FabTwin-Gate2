@@ -1,4 +1,4 @@
-import {LanguageProvider, LanguageSettings, useText} from "./language"
+import {LanguageSettings, useText} from "./language"
 import {lazy, Suspense, useEffect, useMemo, useState} from "react"
 import {
   ArrowLeft, Archive, ArrowRight, Box, Check, ChevronRight, CirclePlus, Database, Factory,
@@ -27,7 +27,7 @@ export default function LiveStudio(){
     window.addEventListener("hashchange",changed)
     return ()=>window.removeEventListener("hashchange",changed)
   },[])
-  return <LanguageProvider>{id ? <Workspace id={id} key={id}/> : <Lobby/>}</LanguageProvider>
+  return id ? <Workspace id={id} key={id}/> : <Lobby/>
 }
 function Lobby(){
   const t=useText()
@@ -193,6 +193,9 @@ function Workspace({id}:{id:string}){
   const button=(action:string,title:string,icon:React.ReactNode,disabled=false)=>
     <button data-action={action} title={t(title)} disabled={disabled||!writable} onClick={()=>void send(action)}>{icon}{t(title)}</button>
   const replayControls=history||archivedRun
+  const qualityHold=!!(frame.state["etch/control"] as {blocked?:unknown}|undefined)?.blocked
+  const deviceHold=["protocol","process","fdc"].includes(live.scenarioId)&&model.equipment.some(e=>e.chambers.some(c=>c.work?.operatorHold))
+  const blockedBy=qualityHold?"Review FDC and release the lot first":deviceHold?"Send RESUME from the Host first":""
   const shown=cursor??live.commitSequence
   return <main className={"ls ls-work"+(show?" showcase":"")} data-status={live.status} data-business={frame.business}
     data-mode={mode} data-commit={frame.commitSequence} data-time={frame.virtualTime}>
@@ -207,8 +210,9 @@ function Workspace({id}:{id:string}){
       <Preferences/>
     </header>
     <nav>
-      {!replayControls?<><button className="blue" data-action={live.status==="Paused"?"resume":"start"} disabled={!controlled||running}
+      {!replayControls?<><button className="blue" data-action={live.status==="Paused"?"resume":"start"} disabled={!controlled||running||!!blockedBy} title={t(blockedBy)}
         onClick={()=>void send(live.status==="Paused"?"resume":"start")}><Play/>{t(live.status==="Paused"?"Resume":"Run")}</button>
+        {blockedBy&&<span role="status">{t(blockedBy)}</span>}
         {button("pause","Pause",<Pause/>,!running)}
         {button("step","Step",<StepForward/>,running||!controlled)}
         {button("step-commit","Commit",<SkipForward/>,running||!controlled)}
@@ -282,7 +286,7 @@ function Workspace({id}:{id:string}){
     </footer>
     {sheet&&<Modal {...work} kind={sheet} close={()=>setSheet(undefined)} notice={notice} setActor={setActor}>
       <label>{t("Run until (µs)")}<input type="number" value={until} min={live.virtualTime} max={live.horizon} onChange={e=>setUntil(e.target.value)}/></label>
-      <div className="ls-row"><button disabled={!until||running||!controlled} onClick={async()=>{if(await send("run-until",{until:Number(until)}))setSheet(undefined)}}>{t("Run until")}</button>
+      <div className="ls-row"><button disabled={!until||running||!controlled||!!blockedBy} onClick={async()=>{if(await send("run-until",{until:Number(until)}))setSheet(undefined)}}>{t("Run until")}</button>
         {button("stop","Stop",<Square/>,!controlled)}{button("restart","Restart",<RefreshCw/>,running)}</div>
       <p>{live.pendingCount} {t("pending")} · {t("Horizon")} {live.horizon} µs</p><code>{id}</code>
     </Modal>}

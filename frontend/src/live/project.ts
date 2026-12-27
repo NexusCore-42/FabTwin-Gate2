@@ -52,7 +52,7 @@ type Mes = {routes:Route[];lots:Lot[];visits:Visit[];tools:{equipment:Identifier
 type Material = {id:Identifier;location:StudioLocation;version:number}
 type Ledger = {waferReservations:{id:string;wafer:Identifier;destination:StudioLocation}[];carrierReservations:unknown[];wafers:Material[];carriers:(Material & {capacity:number})[]}
 type Clocked={due:Duration;remaining:Duration;isPaused:boolean}
-type Chamber = {definition:{id:Identifier;recipes:{recipeId:string;processingDuration:Duration;setupDuration:Duration;phases?:{name:string;duration:Duration}[]}[]};fault:string;processing:string;currentRecipe?:string;work?:Clocked & {operationId:string;kind:string;recipeId:string;phaseIndex:number;wafers:Identifier[]}}
+type Chamber = {definition:{id:Identifier;recipes:{recipeId:string;processingDuration:Duration;setupDuration:Duration;phases?:{name:string;duration:Duration}[]}[]};fault:string;processing:string;currentRecipe?:string;work?:Clocked & {operatorHold?:boolean;operationId:string;kind:string;recipeId:string;phaseIndex:number;wafers:Identifier[]}}
 type Port = {definition:{id:Identifier};accessMode:string;readiness:string;handoffCarrier?:Identifier;recovery:string;reservationId?:string}
 export type Alarm={id:string;cause:string;equipment:Identifier;chamber?:Identifier;raisedBy:string;raisedAt:Duration;
   acknowledgedAt?:Duration;acknowledgedBy?:string;clearedAt?:Duration;clearedBy?:string;reason?:string;version:number;

@@ -99,6 +99,9 @@ public sealed class ClusterTests
     [InlineData(84)]
     [InlineData(97)]
     [InlineData(114)]
+    [InlineData(123)]
+    [InlineData(124)]
+    [InlineData(125)]
     [InlineData(131)]
     [InlineData(158)]
     [InlineData(206)]
@@ -111,12 +114,45 @@ public sealed class ClusterTests
     [InlineData(84)]
     [InlineData(97)]
     [InlineData(114)]
+    [InlineData(123)]
+    [InlineData(124)]
+    [InlineData(125)]
     [InlineData(131)]
     [InlineData(158)]
     [InlineData(206)]
     [InlineData(223)]
     [InlineData(240)]
     public void ChamberAudit(long at) => VerifyWindow(at,true);
+
+    [Theory]
+    [InlineData(123)]
+    [InlineData(124)]
+    [InlineData(125)]
+    public void ScheduledBoundaryFault(long at)
+    {
+        using var f=new IntegrationFixture();
+        var c=Config;
+        using var s=ProductionSessions.Create(c,f.At("boundary.jsonl"));
+        s.RunThroughTime(new(100));
+        void Submit(string action,object payload)
+        {
+            var cmd=LiveOperations.Build(c,s.QueryState(),"boundary/"+action,action,
+                JsonSerializer.SerializeToElement(payload),"reviewer","Checked");
+            s.Submit(cmd);
+            CommitRecord? record;
+            do{record=s.RunNext();Assert.NotNull(record);}while(record.Trigger?.Command.CommandId!=cmd.CommandId);
+            Assert.True(record.Outcome!=CommitOutcome.Rejected,record.Reason);
+        }
+        Submit("equipment-fault",new {equipmentId="etch-a",trigger="atTime",atUs=at});
+        s.RunThroughTime(new(at+5));
+        var incident=Tool(s).FaultHistory!.Value.Last();
+        Assert.NotNull(Read<EquipmentJobs>(s,"device-jobs/etch-a").Active);
+        Submit("ack-fault",new {equipmentId="etch-a",faultId=incident.Id,version=incident.Version,confirmed=true});
+        Submit("clear-fault",new {equipmentId="etch-a",faultId=incident.Id,version=incident.Version+1,confirmed=true});
+        s.Resume();
+        Assert.Equal(LotState.Completed,Read<MesState>(s,MesModule.StateKey).Lots.Single().Status);
+        Assert.Empty(Read<MaterialState>(s,MaterialModule.StateKey).WaferReservations);
+    }
 
     private static void VerifyWindow(long at,bool chamber)
     {
@@ -144,10 +180,8 @@ public sealed class ClusterTests
             var env = Tool(s).Environment!;
             var ledger = s.QueryState().State.Get(MaterialModule.StateKey)!.Value.GetRawText();
             if(env.Permit!=null)
-            {
                 Assert.True(Tool(s).Robots.Single(r=>r.Transfer!=null).Transfer!.CustodyUnverified);
-                Send(s,"clear-fault",true);
-            }
+            Send(s,"clear-fault",true);
             s.RunThroughTime(new(at+50));
             Assert.Equal(env,Tool(s).Environment);
             Assert.Equal(ledger,s.QueryState().State.Get(MaterialModule.StateKey)!.Value.GetRawText());

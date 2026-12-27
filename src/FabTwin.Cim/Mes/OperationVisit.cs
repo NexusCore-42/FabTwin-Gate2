@@ -176,7 +176,7 @@ public sealed partial class MesModule
         {
             Status = VisitState.Completed, Completion = proof, FinishedAt = view.Now, Version = checked(visit.Version + 1),
         });
-        if (visit.Index == route.Operations.Length - 1)
+        if (lot.Status == LotState.InProduction && visit.Index == route.Operations.Length - 1)
             Change(draft, LotCompletedFact, lot with { Status = LotState.Completed, FinishedAt = view.Now, BeforeHold = null, Reason = null });
     }
 

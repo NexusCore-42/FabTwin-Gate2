@@ -111,6 +111,7 @@ internal static class Program
     private static void Replay(string journalPath)
     {
         var journal = JsonlJournal.Read(journalPath);
+        if (journal.HasIncompleteTail) throw new InvalidDataException("Replay refused: incomplete tail. Use resume to recover the verified prefix.");
         if (journal.Manifest.SchemaVersion != SimulationEngine.SchemaVersion ||
             journal.Manifest.KernelVersion != SimulationEngine.KernelVersion ||
             journal.Manifest.RandomAlgorithm != SimulationEngine.RandomAlgorithm ||
@@ -153,6 +154,7 @@ internal static class Program
     {
         var scenario = ScenarioConfiguration.Load(scenarioPath);
         var source = ReadForScenario(scenario, journalPath);
+        if (source.HasIncompleteTail) throw new InvalidDataException("Cannot verify a journal with an incomplete tail.");
         var journal = new VerificationJournal(source);
         var model = new ScenarioModel();
         var engine = new SimulationEngine(source.Manifest, journal, model.Handlers, model);
@@ -191,6 +193,8 @@ internal static class Program
     {
         var left = JsonlJournal.Read(leftPath);
         var right = JsonlJournal.Read(rightPath);
+        if (left.HasIncompleteTail || right.HasIncompleteTail)
+            throw new InvalidDataException("Cannot compare journals with an incomplete tail.");
         var commonCount = Math.Min(left.Entries.Count, right.Entries.Count);
         long? mismatch = left.ManifestPosition == right.ManifestPosition ? null : 0;
         for (var index = 0; mismatch is null && index < commonCount; index++)

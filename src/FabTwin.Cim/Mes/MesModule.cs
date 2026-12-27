@@ -129,7 +129,15 @@ public sealed partial class MesModule(IMaterialTransitions material, IDispatchRe
                 draft.Reject("An expired queue window requires engineering disposition.");
                 return;
             case MesCommands.ReleaseHold when lot is { Status: LotState.Held, BeforeHold: { } before }:
-                Change(draft, HoldReleasedFact, lot with { Status = before, BeforeHold = null, Reason = null });
+                var released = lot with { Status = before, BeforeHold = null, Reason = null };
+                Change(draft, HoldReleasedFact, released);
+                if (before == LotState.InProduction &&
+                    state.Visits.SingleOrDefault(v => v.Id == lot.CurrentVisitId) is { Status: VisitState.Completed } final &&
+                    final.Index == RouteFor(state, lot.Definition)!.Operations.Length - 1)
+                    Change(draft, LotCompletedFact, released with
+                    {
+                        Version = checked(lot.Version + 1), Status = LotState.Completed, FinishedAt = view.Now
+                    });
                 break;
             case MesCommands.Cancel when (lot.Status is LotState.Created or LotState.Released or LotState.WaitingDispatch ||
                     lot.BeforeHold is LotState.Released or LotState.WaitingDispatch) && CanCancel(lot, view):
@@ -175,7 +183,9 @@ public sealed partial class MesModule(IMaterialTransitions material, IDispatchRe
             AdmittedFact => before is null && next.Version == 1 && next.Status == LotState.Created,
             ReleasedFact => before is { Status: LotState.Created } && next.Status == LotState.Released &&
                 next.ReleasedAt == fact.OccurredAt && fact.OccurredAt >= next.Definition.ReleaseTime,
-            HeldFact => before?.Status is LotState.Released or LotState.WaitingDispatch or LotState.InProduction &&
+            HeldFact => before is { Status: LotState.Held, BeforeHold: not null } && next.Reason == "CQT_EXPIRED"
+                ? next.Status == LotState.Held && next.BeforeHold == before.BeforeHold && before.Reason != next.Reason
+                : before?.Status is LotState.Released or LotState.WaitingDispatch or LotState.InProduction &&
                 next.Status == LotState.Held && next.BeforeHold == before.Status && !string.IsNullOrWhiteSpace(next.Reason),
             HoldReleasedFact => before?.Status == LotState.Held && next.Status == before.BeforeHold && next.BeforeHold is null,
             ProductionHeldFact => before?.Status is LotState.InProduction or LotState.Held && next.Status == LotState.Held &&
@@ -183,7 +193,7 @@ public sealed partial class MesModule(IMaterialTransitions material, IDispatchRe
                 mes.Visits.Any(visit => visit.Id == next.CurrentVisitId && visit.Status == VisitState.Held),
             CancelledFact => before?.Status is LotState.Created or LotState.Released or LotState.WaitingDispatch or LotState.Held &&
                 next.Status == LotState.Cancelled && next.FinishedAt == fact.OccurredAt,
-            LotCompletedFact => before?.Status is LotState.InProduction or LotState.Held &&
+            LotCompletedFact => before?.Status == LotState.InProduction &&
                 next.Status == LotState.Completed && next.FinishedAt == fact.OccurredAt &&
                 before!.CurrentVisitId is { } lastId && mes.Visits.SingleOrDefault(visit => visit.Id == lastId) is
                     { Status: VisitState.Completed } last && last.Index == RouteFor(mes, next.Definition)!.Operations.Length - 1,

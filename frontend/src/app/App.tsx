@@ -1,3 +1,4 @@
+import {useText} from "../live/language";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity, Archive, ArrowUpRight, Box, Building2, ChartNoAxesColumn, ChevronDown, CircleAlert,
@@ -33,6 +34,7 @@ type Route = (typeof routes)[number]["id"];
 const routeIds = routes.map(route => route.id);
 
 export function App() {
+  const t=useText()
   const [data, setData] = useState<StudioDataset>();
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -49,13 +51,14 @@ export function App() {
   if (data) return <Studio data={data} />;
   return <main className="boot-screen" role={error ? "alert" : "status"}>
     <Brand />
-    <a href="/live">Live simulation</a>
+    <a href="/live">{t("Live simulation")}</a>
     {error ? <><h1>Archive unavailable</h1><p>{error}</p><button className="primary-button" type="button" onClick={() => { setError(""); setRetry(value => value + 1); }}>Retry</button></>
       : <p>Loading verified simulation evidence…</p>}
   </main>;
 }
 
 function Studio({ data }: { data: StudioDataset }) {
+  const t=useText()
   const clock = useReplayClock(data.scenario.timeMicroseconds);
   const [pinned, setPinned] = useState<number>();
   const [showcase, setShowcase] = useState(false);
@@ -151,15 +154,15 @@ function Studio({ data }: { data: StudioDataset }) {
           const follow = e.target.value === "showcase";
           setShowcase(follow); setLeftOpen(!follow); setRightOpen(!follow); setMonitor(false);
           if (follow) focus();
-        }}><option value="engineering">Engineering</option><option value="showcase">Showcase · follow selection</option></select>
-        <a className="quiet-button" href="/live"><Activity size={14}/> Live simulation</a>
-        <span className="archived-badge"><span />Archived run</span>
+        }}><option value="engineering">{t("Engineering")}</option><option value="showcase">{t("Showcase")} · {t("Follow selection")}</option></select>
+        <a className="quiet-button" href="/live"><Activity size={14}/> {t("Live simulation")}</a>
+        <span className="archived-badge"><span />{t("Archived run")}</span>
       </div>
     </header>
     <div className="navigation-bar">
       <nav aria-label="Main navigation" className="main-nav">
         {routes.map(({ id, label, Icon }) => <a key={id} href={`#/${id}`} aria-current={route === id ? "page" : undefined}>
-          <Icon size={16} strokeWidth={1.8} /><span>{label}</span>
+          <Icon size={16} strokeWidth={1.8} /><span>{t(label)}</span>
         </a>)}
       </nav>
       <div className="playback-header" aria-label="Playback controls">
@@ -215,8 +218,9 @@ function Studio({ data }: { data: StudioDataset }) {
 }
 
 function Brand() {
+  const t=useText()
   return <div className="brand"><img src={`${import.meta.env.BASE_URL}studio.svg`} alt="" />
-    <span><strong>FabTwin</strong><small>Digital Twin Studio</small></span><i className="brand-rule" /><span className="brand-domain">Semiconductor engineering</span>
+    <span><strong>FabTwin</strong><small>{t("Digital Twin Studio")}</small></span><i className="brand-rule" /><span className="brand-domain">{t("Semiconductor engineering")}</span>
   </div>;
 }
 

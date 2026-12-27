@@ -78,6 +78,12 @@ public sealed class RunnerTests
         Assert.True(interrupted.HasIncompleteTail);
         Assert.Equal(stored.Position, interrupted.Position);
 
+        foreach (var command in new[] { new[] { "replay", resumed }, new[] { "verify", scenario, resumed } })
+        {
+            var rejected = await IntegrationFixture.RunAsync(command);
+            Assert.NotEqual(0, rejected.ExitCode);
+            Assert.Contains("incomplete tail", rejected.StandardError);
+        }
         var secondHalf = await IntegrationFixture.RunAsync("resume", scenario, resumed, snapshot, "--telemetry");
 
         Assert.Equal(expected, ReadSummary(secondHalf));

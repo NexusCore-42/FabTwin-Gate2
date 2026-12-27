@@ -94,10 +94,30 @@ await withBrowser(1440,900,async page=>{
   }
   await send('checkpoint')
   await send('restore')
+  await send('speed',{speed:100,accelerated:true})
   await inspect('restored')
+  await page.click('[data-panel="faults"]')
+  await page.waitFor(()=>!!document.querySelector('[data-action="ack-fault"]'))
   for(const action of ['ack-fault','clear-fault']){
-    const f=equipment().faultHistory.at(-1)
-    await send(action,{...actor,faultId:f.id,version:f.version})
+    if(action==='clear-fault'){
+      await page.waitFor(()=>!!document.querySelector('[data-fault] [role="status"]'))
+      assert.ok(await page.evaluate(()=>document.querySelector('[data-action="clear-fault"]').disabled))
+      await page.screenshot(out+'/acknowledged.png')
+    }
+    await page.evaluate(()=>{
+      const reason=document.querySelector('[data-fault] input:not([type="checkbox"])')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(reason,"Verified held wafer and reservation")
+      reason.dispatchEvent(new Event('input',{bubbles:true}))
+      document.querySelector('[data-fault] input[type="checkbox"]').click()
+    })
+    await page.waitFor(key=>!!document.querySelector('[data-action="'+key+'"]:enabled'),action)
+    if(action==='ack-fault')assert.ok(await page.evaluate(()=>document.querySelector('[data-action="clear-fault"]').disabled))
+    await page.click('[data-action="'+action+'"]')
+    await page.waitFor(key=>!document.querySelector('[data-action="'+key+'"]'),action)
+    s=await get('')
+    assert.ok(s.auditPassed)
+    const incident=equipment().faultHistory.at(-1)
+    assert.ok(action==='ack-fault'?incident.acknowledgedAt:incident.clearedAt)
   }
   for(const until of [158,223,240]){
     await send('run-until',{until})

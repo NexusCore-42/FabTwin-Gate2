@@ -136,14 +136,17 @@ public sealed partial record Gate2ScenarioConfiguration(
                         tool.LoadPorts.Any(port => port.Id == target.Port))))
                 throw new ScenarioConfigurationException("AMHS endpoints or vehicle slots are not declared in the scenario.");
         }
+        if (fleet is null && carrierPositions.Any(position => position.Kind == CarrierLocationKind.Oht &&
+            (amhs is null || position.Owner != amhs.VehicleId || position.Slot != 1)))
+            throw new ScenarioConfigurationException("An OHT slot must belong to the configured vehicle at slot 1.");
         var occupiedCarrierPositions = new HashSet<CarrierLocation>();
         var carrierById = carriers.ToDictionary(item => item.Id.Value, StringComparer.Ordinal);
         foreach (var carrier in carriers)
         {
             if (!legalCarrierPositions.Contains(carrier.Location) || !occupiedCarrierPositions.Add(carrier.Location))
                 throw new ScenarioConfigurationException($"Carrier '{carrier.Id.Value}' must begin in a unique configured position.");
-            if (fleet is not null && carrier.Location.Kind == CarrierLocationKind.Oht)
-                throw new ScenarioConfigurationException("Fleet vehicles must begin empty.");
+            if (carrier.Location.Kind == CarrierLocationKind.Oht)
+                throw new ScenarioConfigurationException("Vehicles must begin empty.");
         }
 
         var occupiedWaferPositions = new HashSet<WaferLocation>();
@@ -257,9 +260,33 @@ public sealed partial record Gate2ScenarioConfiguration(
             "domain" => EventPhase.Domain,
             _ => throw new ScenarioConfigurationException("Unknown event phase.", row.Line)
         };
-        return new CommandEnvelope(id, Text(row, "type"), 1, Text(row, "target"), source,
+        var type = Text(row, "type");
+        Gate2ScenarioRunner.ValidateExternalCommand(type, source == "gate3b-scenario");
+        var payload = Flow<JsonElement>(row, "payload");
+        bool Valid<T>(Func<T,bool> validate)
+        {
+            try { return validate(CanonicalJson.Deserialize<T>(payload)); }
+            catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException)
+            { return false; }
+        }
+        static bool Present(string? value) => !string.IsNullOrWhiteSpace(value);
+        if (payload.ValueKind != JsonValueKind.Object || !payload.EnumerateObject().Any() || !(type switch
+        {
+            EapModule.Send => Valid<EquipmentRequest>(r => Present(r.RequestId) && Present(r.Equipment.Value) &&
+                Present(r.Service) && r.Payload.ValueKind == JsonValueKind.Object),
+            EquipmentCommands.Fault or EquipmentCommands.Recover =>
+                Valid<SetFault>(r => Present(r.Equipment.Value) && Present(r.Cause)),
+            EquipmentCommands.Start => Valid<StartProcessing>(r => Present(r.Equipment.Value) &&
+                Present(r.Chamber.Value) && Present(r.RecipeId) && !r.Wafers.IsDefaultOrEmpty),
+            EquipmentCommands.Setup => Valid<SetupChamber>(r => Present(r.Equipment.Value) &&
+                Present(r.Chamber.Value) && Present(r.RecipeId)),
+            AmhsCommands.Request => Valid<RequestTransport>(r => Present(r.TransferId) && Present(r.Carrier.Value)),
+            _ => true
+        }))
+            throw new ScenarioConfigurationException($"Invalid payload for command '{id}' ({type}).", row.Line);
+        return new CommandEnvelope(id, type, 1, Text(row, "target"), source,
             new SimTime(ReadNonnegativeInt64(Required(row.Fields, "atMicroseconds", row.Line), "atMicroseconds")),
-            phase, Flow<JsonElement>(row, "payload"),
+            phase, payload,
             CorrelationId: row.Fields.TryGetValue("correlationId", out var correlation) ? ReadString(correlation) : null,
             ExpectedVersion: row.Fields.TryGetValue("expectedVersion", out var version)
                 ? ReadNonnegativeInt64(version, "expectedVersion") : null);

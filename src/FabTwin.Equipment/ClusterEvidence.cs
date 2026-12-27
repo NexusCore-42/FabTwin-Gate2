@@ -143,12 +143,28 @@ public sealed partial class EquipmentModule
             return Stamp(t.OperationId,t.Version,t.Due,t.Remaining,t.IsPaused);
         if (tool.Chambers.FirstOrDefault(c=>c.Definition.Id==job.Chamber)?.Work is { } w)
             return Stamp(w.OperationId,w.Version,w.Due,w.Remaining,w.IsPaused);
+        if (job.Phase is JobPhase.VacuumReady or JobPhase.AtmosphereReady)
+        {
+            var version = job.BoundaryPausedAt == null ? checked(job.Version + 1) : job.Version;
+            return new("boundary/" + job.Phase, version, job.BoundaryPausedAt ?? now, new(0), version);
+        }
         return null;
     }
 
     private string? PauseError(EquipmentState tool, JobExecution job, IReadView view)
     {
         var stamp = tool.FaultHistory?.LastOrDefault(f => f.ControlId == job.ControlId && f.Pause != null)?.Pause;
+        if (job.BoundaryPausedAt != null)
+        {
+            if (job.Phase is not (JobPhase.VacuumReady or JobPhase.AtmosphereReady) ||
+                job.Stage != null || job.Operation != null || job.BoundaryPausedAt > view.Now ||
+                tool.Environment is not { Door: OpenDoor.Neither, Permit: null } env ||
+                env.Pressure != (job.Phase == JobPhase.VacuumReady ? Pressure.Vacuum : Pressure.Atmosphere) ||
+                tool.Robots.Any(r => r.Transfer != null) || tool.Chambers.Any(c => c.Work != null) ||
+                stamp == null || stamp != CapturePause(tool, job, view.Now))
+                return "INVALID_LOAD_LOCK_BOUNDARY";
+            return null;
+        }
         var robots = tool.Robots.Where(r=>r.Transfer!=null).ToArray();
         var chamber = tool.Chambers.FirstOrDefault(c=>c.Definition.Id==job.Chamber);
         if (robots.Length + (job.Stage == null ? 0 : 1) + (chamber?.Work == null ? 0 : 1) != 1 ||

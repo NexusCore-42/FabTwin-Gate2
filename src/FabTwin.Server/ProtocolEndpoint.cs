@@ -16,7 +16,7 @@ internal sealed partial class ProtocolEndpoint(LiveSession owner,object gate) : 
     private string connection="Stopped";
     private int generation,port;
     private uint sequence;
-    private readonly Dictionary<uint,(HsmsFrame Frame,long Expiry)> pending=[];
+    private readonly Dictionary<uint,(HsmsFrame Frame,long Expiry,Transmission Origin)> pending=[];
     private readonly Dictionary<uint,(byte[] Bytes,HsmsFrame Reply)> commands=[];
     private readonly Queue<object> trace=[];
     private long index;
@@ -148,8 +148,13 @@ internal sealed partial class ProtocolEndpoint(LiveSession owner,object gate) : 
                 using var send=CancellationTokenSource.CreateLinkedTokenSource(end);
                 send.CancelAfter(5000);
                 var frame=tx.Frame;
+                // Record the start of transmission before an immediate peer can reply.
+                lock(gate)
+                {
+                    if(client!=peer)return;
+                    Record("TX",frame.Wait?"Primary":"Sending",frame,origin:tx);
+                }
                 await stream.WriteAsync(frame.Bytes(),send.Token);
-                lock(gate)if(client==peer)Record("TX",frame.Wait?"Primary":"Sent",frame,origin:tx);
             }
         }
         catch(Exception ex)
@@ -187,7 +192,7 @@ internal sealed partial class ProtocolEndpoint(LiveSession owner,object gate) : 
                 item is { Format:SecsFormat.Binary,Count:1 })
             {
                 pending.Remove(id);
-                Record("RX",item.FirstValue<byte>()==0?"Acknowledged":"Negative ACK",f);
+                Record("RX",item.FirstValue<byte>()==0?"Acknowledged":"Negative ACK",f,origin:p.Origin);
             }
             else Record("RX","Unmatched",f);
             return true;
@@ -219,6 +224,6 @@ internal sealed partial class ProtocolEndpoint(LiveSession owner,object gate) : 
     {
         var f=HsmsFrame.Data(s,function,++sequence,item,true);
         if(pending.Count>=64){Record("SYS","Report overflow",f);Disconnect();return;}
-        pending.Add(sequence,(f,Environment.TickCount64+T3));Queue(f);
+        pending.Add(sequence,(f,Environment.TickCount64+T3,new(f,owner.ProtocolClock.CommitSequence,owner.ProtocolClock.Now.Microseconds)));Queue(f);
     }
 }

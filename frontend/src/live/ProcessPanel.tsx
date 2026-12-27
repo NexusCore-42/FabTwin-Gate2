@@ -8,13 +8,18 @@ import "./process.css"
 
 const names={pressure:["Pressure","mTorr"],temperature:["Temperature","°C"],rf:["RF","W"],flow:["Flow","sccm"]} as const
 const label=(r:Run)=>r.number+" · "+r.wafer+" · "+(r.result?.time??r.started)+" µs · "+(r.result?.spc?.rules.join(",")??"")+" · "+r.runId
-export function ProcessPanel({frame,model,enabled,send,actor,readOnly}:Work&{readOnly:boolean}){
+export function ProcessPanel({frame,model,enabled,send,actor,readOnly,select:selectObject,selection}:Work&{readOnly:boolean}){
  const t=useText()
- const [tab,setTab]=useState("Overview"),[chosen,choose]=useState<number>()
+ const [tab,setTab]=useState("Overview"),[chosen,setChosen]=useState<number|undefined|null>(undefined)
  const [showSpec,spec]=useState(true),[last,limit]=useState(25)
  if(!frame.state["etch/control"])return <div>#{frame.commitSequence}</div>
  const {state,runs,p}=processView(frame)
- const r=runs.find(x=>x.number===chosen)??runs.at(-1)
+ const choose=(number?:number)=>{
+   setChosen(number??null)
+   const run=runs.find(x=>x.number===number)
+   if(run)selectObject(run.wafer)
+ }
+ const r=runs.find(x=>chosen===undefined?x.wafer===selection:x.number===chosen)??runs.at(-1)
  const lot=model.lots.find(x=>x.definition.id===r?.lot)
  const decision=r?.result?.decision
  const subset=runs.slice(-last),labels=subset.map(label)
@@ -39,7 +44,7 @@ export function ProcessPanel({frame,model,enabled,send,actor,readOnly}:Work&{rea
         <div key={key}><small>{t(String(key))}</small><b>{value}</b></div>)}
     </div>
     <div className="pc-row">
-      <select aria-label={t("Wafer")} id="pc-wafer" value={chosen??0} onChange={e=>choose(+e.target.value||undefined)}>
+      <select aria-label={t("Wafer")} id="pc-wafer" value={chosen===undefined?(runs.find(x=>x.wafer===selection)?.number??0):chosen??0} onChange={e=>choose(+e.target.value||undefined)}>
        <option value={0}>{t("Follow latest")}</option>{runs.map(x=><option value={x.number} key={x.number}>#{x.number} · {x.wafer}</option>)}
       </select>
       {r&&<span data-pc-run={r.number}>{r.wafer} · {t(r.status)} · {fmt(r.result?.measured)} nm</span>}
@@ -92,7 +97,7 @@ export function ProcessPanel({frame,model,enabled,send,actor,readOnly}:Work&{rea
        <p>{r.result?.spc?.rules.join(" · ")} {r.detections.map(d=>t(d.code)).join(" · ")}</p>
        <hr/><strong>R2R · {t(p.mode)}</strong>
        <p>RF {p.nominal} W · [{p.min}, {p.max}] · Δ ≤ {p.step} W</p>
-       <p>K {p.gain} nm/W · λ {p.lambda} · {t("Applied RF")} {fmt(r.input)} W {r.source&&"← #"+r.source}</p>
+       <p>K {p.gain} nm/W · λ {p.lambda} · {t("Applied RF")} {fmt(r.input)} W {r.source?"← #"+r.source:r.input!==p.nominal?t("Retained input"):""}</p>
        {decision&&<><p>{t("Estimate")} {fmt(decision.previous)} → {fmt(decision.estimate)} nm</p>
          <p>{t("Requested next")} {fmt(decision.requested)} → {fmt(decision.limited)} W · {t(decision.reason)}</p>
          <p>{t("Next run")} {fmt(decision.next)} W → {runs[r.number]?.wafer??"—"}</p></>}

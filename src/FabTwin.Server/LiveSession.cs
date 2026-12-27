@@ -58,6 +58,8 @@ internal sealed partial class LiveSession : IDisposable
     private readonly HistoryIndex history = new();
     private readonly Evidence evidence = new();
     private readonly Dictionary<string,long> changed = [];
+    // Domain rejections consume the command identity in the kernel too.
+    private readonly Dictionary<string, (string Fingerprint, string Reason)> rejections = [];
     private readonly Dictionary<string, (string Fingerprint, LiveSession Result)> receipts = [];
     private readonly string dir;
     private readonly long horizon;
@@ -369,6 +371,8 @@ internal sealed partial class LiveSession : IDisposable
             if (disposed || input.RunId != Id || string.IsNullOrWhiteSpace(input.CommandId) || input.CommandId.Length > 120)
                 throw new ArgumentException("Invalid session or command identity.");
             var fingerprint = CanonicalJson.Hash(new { action, input });
+            if (rejections.TryGetValue(input.CommandId, out var failed))
+                throw new InvalidOperationException(failed.Fingerprint == fingerprint ? failed.Reason : "Command ID conflict.");
             if (receipts.TryGetValue(input.CommandId, out var prior))
                 return prior.Fingerprint == fingerprint ? prior.Result : throw new InvalidOperationException("Command ID conflict.");
             var p = input.Payload;
@@ -460,7 +464,11 @@ internal sealed partial class LiveSession : IDisposable
                         {
                             if (execution.Trigger?.Command.CommandId != cmd.CommandId) continue;
                             if (execution.Outcome == CommitOutcome.Rejected)
-                                throw new InvalidOperationException(execution.Reason ?? "Domain command rejected.");
+                            {
+                                var rejection = execution.Reason ?? "Domain command rejected.";
+                                rejections.Add(input.CommandId, (fingerprint, rejection));
+                                throw new InvalidOperationException(rejection);
+                            }
                             break;
                         }
                         if (ProtocolHold && status=="Running") status="Paused";

@@ -119,9 +119,14 @@ export function Inspector(work:Work){
           "Cycle time":lot.releasedAt?((lot.finishedAt?.microseconds??f.virtualTime)-lot.releasedAt.microseconds)+" µs":"Not released",
           Reason:lot.reason??visit?.reason??m.mes?.waits.find(w=>w.lotId===id)?.rejection??"—"}}/>
         <div className="ls-actions">{actions("release-lot","Release",lotCommand,lot.status!=="Created")}
-          {lot.status==="Held"?actions("release-hold","Release hold",lotCommand,!lot.beforeHold):actions("hold-lot","Hold",lotCommand,!["Released","WaitingDispatch","InProduction"].includes(lot.status))}
+          {lot.status==="Held"?actions("release-hold","Release hold",lotCommand,!lot.beforeHold||lot.reason==="CQT_EXPIRED"):actions("hold-lot","Hold",lotCommand,!["Released","WaitingDispatch","InProduction"].includes(lot.status))}
           {actions("cancel-lot","Cancel",lotCommand,!["Created","Released","WaitingDispatch"].includes(lot.beforeHold??lot.status))}</div>
         {m.cases.filter(c=>c.lotId===id).map(c=><Case work={work} item={c} key={c.id+c.version}/>)}
+        <h3>{t("Wafer locations")} · #{f.commitSequence}</h3>
+        {lot.definition.wafers.map(w=>{
+          const at=m.wafers.find(x=>x.id.value===w.value)?.location
+          return <p key={w.value} data-wafer-at={w.value}>{link(w.value)} · {t(at?.kind)} {locationName(at)}</p>
+        })}
         <h3>{t("Process route")}</h3>
         {route?.operations.map((op,i)=>{
           const v=m.visits.find(x=>x.lotId===id&&x.index===i)

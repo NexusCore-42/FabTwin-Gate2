@@ -183,6 +183,12 @@ public sealed partial class EquipmentModule
                 process.Interrupted is { Length: > 0 })
                 return "Unverified processing outcome or work manifest";
             var scope = process.Material[active.WaferIndex];
+            if (active.BoundaryPausedAt != null &&
+                (material.FindWafer(scope.Wafer)?.Location is not { Kind: WaferLocationKind.LoadLockSlot } at ||
+                 !PhysicalAddress(tool,material,at,scope,active.Chamber) ||
+                 material.Wafers.Count(w=>w.Location==at)!=1 ||
+                 material.WaferReservations.Any(r=>r.Wafer==scope.Wafer || r.Destination==at)))
+                return "Load lock custody is not confirmed";
             if (tool.Environment?.Permit is { } lease && lease.Wafer != scope.Wafer ||
                 active.Stage is { } dwell && dwell.Wafer != scope.Wafer)
                 return "Transfer or dwell wafer differs from active job";

@@ -41,10 +41,13 @@ public sealed partial class EquipmentModule
             draft.Reject("A confirmed fault instance decision is required.");
             return;
         }
-        if (!add && equipment.Environment?.Permit != null && (request.Decision is null ||
+        // Interactive cluster recovery requires a separate acknowledgement, even between transfers.
+        // Preconfigured legacy clear rules remain valid only outside a custody transfer.
+        if (!add && equipment.Environment is {} environment &&
+            (environment.Permit != null || request.Decision != null) && (request.Decision is null ||
             equipment.FaultHistory?.SingleOrDefault(f => f.Id == request.Decision.Id)?.AcknowledgedAt is null))
         {
-            draft.Reject("Verify the held wafer and acknowledge the fault instance before clearing interrupted cluster custody.");
+            draft.Reject("Verify cluster custody and acknowledge the fault instance before clearing it.");
             return;
         }
         var priorFaults = chamber?.Faults ?? equipment.Faults;
@@ -90,6 +93,19 @@ public sealed partial class EquipmentModule
     {
         var jobs = ReadJobs(view, request.Equipment);
         if (!add && _productionMode && RecoveryBlock(equipment, jobs, view) != null) return;
+        // A pressure transition can finish one delta before the transfer starts.
+        // Invalidate the queued step and resume it exactly once after the last blocker clears.
+        if (equipment.Environment is not null &&
+            jobs.Active is { Phase: JobPhase.VacuumReady or JobPhase.AtmosphereReady, Stage: null } boundary &&
+            (request.Chamber == null || request.Chamber == boundary.Chamber) &&
+            (add ? boundary.BoundaryPausedAt == null : boundary.BoundaryPausedAt != null &&
+                equipment.Chambers.Any(c => c.Definition.Id == boundary.Chamber && c.IsUsable)))
+        {
+            var revised = boundary with { Version = checked(boundary.Version + 1), BoundaryPausedAt = add ? view.Now : null };
+            ChangeJobs(view, draft, request.Equipment, jobs with { Active = revised }, JobChangedFact);
+            if (!add) ScheduleJob(draft, request.Equipment, revised, view.Now);
+            return;
+        }
         if (jobs.Active is { Stage: { } stage } staged &&
             (request.Chamber is null || request.Chamber == staged.Chamber) &&
             (add && !stage.IsPaused || !add && stage.IsPaused && equipment.CanAcceptWork &&

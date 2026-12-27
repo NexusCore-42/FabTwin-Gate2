@@ -58,6 +58,7 @@ public sealed class Gate3bAudit
     private MesState? _mes;
     private SimulationState _previous = SimulationState.Empty;
     private SimTime _lastTime;
+    private Dictionary<EquipmentId, EquipmentTime>? _atCompletion;
     private long _checkedBatches;
 
     private readonly List<string> _terminalIssues = [];
@@ -142,6 +143,9 @@ public sealed class Gate3bAudit
         var issues = new List<string>();
         var previousMes = _mes;
         RefreshState(record, state);
+        if (record.Facts.Any(f => f.Module == "mes"))
+            _atCompletion = _mes is { Scheduling: not null, Lots.Length: > 0 } &&
+                _mes.Lots.All(l => l.Status == LotState.Completed) ? new(_equipmentTime) : null;
         foreach (var fact in record.Facts)
         {
             if (fact.Type == "DeviceCarrierVerificationChanged" && record.Trigger?.Command.Type == "eap.deliver")
@@ -621,9 +625,10 @@ public sealed class Gate3bAudit
         var settled = visits.Where(visit => visit.Status == VisitState.Completed).ToArray();
         var waferCount = completed.Sum(lot => lot.Definition.Wafers.Length);
         var dispatchCount = _mes?.Decisions.Length ?? 0;
+        var window = _atCompletion == null ? _lastTime.Microseconds : completed.Max(l => l.FinishedAt!.Value.Microseconds);
         return new
         {
-            statisticalWindow = new { fromMicroseconds = 0L, toMicroseconds = _lastTime.Microseconds },
+            statisticalWindow = new { fromMicroseconds = 0L, toMicroseconds = window },
             production = new
             {
                 admittedLotCount = lots.Length,
@@ -635,7 +640,7 @@ public sealed class Gate3bAudit
                 wip = lots.Count(lot => lot.ReleasedAt is not null && lot.Status is not
                     (LotState.Completed or LotState.Cancelled or LotState.Failed)),
                 completedWaferCount = waferCount,
-                waferThroughputPerVirtualHour = Ratio(waferCount * 3_600_000_000m, _lastTime.Microseconds),
+                waferThroughputPerVirtualHour = Ratio(waferCount * 3_600_000_000m, window),
                 averageLotCycleMicroseconds = Average(completed.Select(lot => Elapsed(lot.ReleasedAt, lot.FinishedAt))),
                 lastLotCompletionMicroseconds = completed.Length == 0 ? (long?)null : completed.Max(lot => lot.FinishedAt!.Value.Microseconds),
                 operationVisitCount = visits.Length,
@@ -645,7 +650,7 @@ public sealed class Gate3bAudit
             },
             equipment = _equipment.Keys.OrderBy(id => id.Value, StringComparer.Ordinal).Select(id =>
             {
-                var time = _equipmentTime.GetValueOrDefault(id);
+                var time = (_atCompletion ?? _equipmentTime).GetValueOrDefault(id);
                 return new
                 {
                     id,
@@ -655,7 +660,7 @@ public sealed class Gate3bAudit
                     time.WaitingOrBlockedMicroseconds,
                     time.SetupMicroseconds,
                     time.MaintenanceMicroseconds,
-                    utilization = Ratio(time.ProcessingMicroseconds, _lastTime.Microseconds)
+                    utilization = Ratio(time.ProcessingMicroseconds, window)
                 };
             }),
             logistics = new

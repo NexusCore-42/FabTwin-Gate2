@@ -139,3 +139,16 @@
 .ls-work>header{white-space:nowrap}
 @media(max-width:1050px){.ls-work .ls-brand span,.ls-work .ls-archive{display:none}}
 @media(max-width:650px){.ls-settings span,.ls-work>header .ls-brand,.lobby .ls-archive{display:none}.ls-work>header{padding:0 6px;gap:4px;flex-wrap:wrap}}
+
+@media(max-width:650px){
+  .ls-work>nav,.ls-work>header{height:auto;flex-wrap:wrap;white-space:normal;max-height:30dvh;overflow-y:auto;padding:6px;gap:4px}
+  .ls-work>nav .ls-grow,.ls-work>header .ls-grow{display:none}
+  .ls-work>nav code{padding:0 2px}
+  .ls-work>nav select{width:auto;max-width:100%}
+  .pc{padding:8px}
+  .pc-grid,.pc-signals{grid-template-columns:minmax(0,1fr)}
+  .pc-grid>div{overflow:auto}
+  .pc-grid aside{position:static}
+  .pc-row{gap:5px}
+  .pc-metrics div{min-width:42%}
+}
