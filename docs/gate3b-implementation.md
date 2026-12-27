@@ -32,7 +32,7 @@ Gate 3B 将已提交事实串起 MES、FIFO RTD、MCS、AMHS、EAP 和 Equipment
 ```powershell
 dotnet build FabTwin.sln
 dotnet test FabTwin.sln
-$cli = 'src/FabTwin.Cli/bin/Debug/net10.0/FabTwin.Cli.dll'
+$cli = 'src/FabTwin.Cli/bin/Debug/net11.0/FabTwin.Cli.dll'
 $scenario = 'scenarios/acceptance/gate3b_reentrant_fab.yaml'
 dotnet $cli gate3b-run $scenario gate3b-a.jsonl --report-dir gate3b-a-report
 dotnet $cli gate3b-run $scenario gate3b-b.jsonl --report-dir gate3b-b-report

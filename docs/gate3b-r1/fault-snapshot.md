@@ -9,7 +9,7 @@ $out = New-Item -ItemType Directory -Path ("artifacts/fault-" + [guid]::NewGuid(
 $scenario = "scenarios/acceptance/gate3br_minimal.yaml"
 $rules = "scenarios/acceptance/gate3br_chamber_rules.json"
 dotnet build src/FabTwin.Cli
-$cli = "src/FabTwin.Cli/bin/Debug/net10.0/FabTwin.Cli.dll"
+$cli = "src/FabTwin.Cli/bin/Debug/net11.0/FabTwin.Cli.dll"
 dotnet $cli gate3b-inject $scenario "$out/interrupted.jsonl" $rules --until 45 "$out/checkpoint.json"
 dotnet $cli gate3b-inject $scenario "$out/interrupted.jsonl" $rules --resume "$out/checkpoint.json"
 dotnet $cli gate3b-inject $scenario "$out/continuous.jsonl" $rules

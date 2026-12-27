@@ -10,7 +10,7 @@ let expected
 for(let n=0;n<3;n++) for(const scenario of ['gate3d_internal_transfer','gate3dr_compact']){
  const dir=out+'/'+scenario+n
  const start=performance.now()
- execFileSync('dotnet',['src/FabTwin.Server/bin/Release/net10.0/FabTwin.Cli.dll','gate3b-run',
+ execFileSync('dotnet',['src/FabTwin.Server/bin/Release/net11.0/FabTwin.Cli.dll','gate3b-run',
    'scenarios/acceptance/'+scenario+'.yaml',dir+'.jsonl','--report-dir',dir],{stdio:['ignore','ignore','inherit']})
  const wall=performance.now()-start
  const a=load(dir+'/production-summary.json'),p=load(dir+'/performance-baseline.json')

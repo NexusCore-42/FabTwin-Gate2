@@ -1,6 +1,6 @@
 # Local setup
 
-Use .NET SDK 10.0.401 (see global.json), Node 22.18 or newer, npm, and PowerShell 7. From the repository root run
+Use .NET SDK 11.0.101 or a newer 11.0.1xx patch (see global.json), Node 22.18 or newer, npm, and PowerShell 7. From the repository root run
 
 ```powershell
 ./scripts/Start-FabTwin.ps1

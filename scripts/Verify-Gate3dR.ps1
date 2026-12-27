@@ -27,8 +27,8 @@ function Invoke-Verification([string]$name,[scriptblock]$step) {
 $failed=$false
 Push-Location $root
 try {
-    $cli='src/FabTwin.Server/bin/Release/net10.0/FabTwin.Cli.dll'
-    $dll='src/FabTwin.Server/bin/Release/net10.0/FabTwin.Server.dll'
+    $cli='src/FabTwin.Server/bin/Release/net11.0/FabTwin.Cli.dll'
+    $dll='src/FabTwin.Server/bin/Release/net11.0/FabTwin.Server.dll'
     $results.service='BLOCKED'
     if ([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains $Port) {throw "Port $Port occupied"}
     if($ClusterReview){

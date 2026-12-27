@@ -7,7 +7,7 @@ try {
     $out=Join-Path $root ("artifacts/gate3c/acceptance/"+[guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory $out | Out-Null
     & "$PSScriptRoot/Start-FabTwin.ps1" -Port $Port
-    $cli='src/FabTwin.Server/bin/Release/net10.0/FabTwin.Cli.dll'
+    $cli='src/FabTwin.Server/bin/Release/net11.0/FabTwin.Cli.dll'
     dotnet $cli gate3b-run scenarios/acceptance/gate3b_single_lot.yaml "$out/cli.jsonl" --report-dir "$out/cli" > "$out/cli.stdout"
     if ($LASTEXITCODE) {throw 'CLI baseline failed.'}
     node scripts/LiveChecks.mjs $Port "$out/api"

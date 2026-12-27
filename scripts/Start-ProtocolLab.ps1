@@ -10,8 +10,6 @@ try {
         $probe.ExclusiveAddressUse=$true
         try {$probe.Start()} catch {throw "Port $port is unavailable. Choose another port."} finally {$probe.Stop()}
     }
-    $local="$root/artifacts/gate3d2-r/sdk"
-    if(Test-Path "$local/dotnet.exe") {$env:DOTNET_ROOT=$local;$env:Path="$local;"+$env:Path}
     Get-Command dotnet,npm.cmd -ErrorAction Stop | Out-Null
     if ($WithHost) {Get-Command py -ErrorAction Stop | Out-Null}
     if (!(Test-Path frontend/node_modules/.bin/vite.cmd)) {
@@ -24,7 +22,7 @@ try {
     if($LASTEXITCODE){throw 'Server build failed'}
     New-Item -ItemType Directory -Force -Path 'artifacts/gate5a' | Out-Null
     $out="artifacts/gate5a/run-$([Guid]::NewGuid().ToString('N'))"
-    Copy-Item src/FabTwin.Server/bin/Release/net10.0 $out -Recurse
+    Copy-Item src/FabTwin.Server/bin/Release/net11.0 $out -Recurse
     $url="http://127.0.0.1:$HttpPort"
     $server=Start-Process dotnet -ArgumentList @("$out/FabTwin.Server.dll",'--port',$HttpPort,'--root',"`"$root`"") -WindowStyle Hidden -PassThru -RedirectStandardOutput "$out/server.log" -RedirectStandardError "$out/server.err"
     try {

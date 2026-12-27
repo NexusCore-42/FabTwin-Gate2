@@ -14,7 +14,7 @@ async function request(path,body) {
   return res.json()
 }
 for(const [scenarioId,file] of [['single','gate3b_single_lot'],['interior','gate3d_internal_transfer'],['cluster','gate3d2_cluster']]){
-  const cli=(...args)=>execFileSync('dotnet',['src/FabTwin.Server/bin/Release/net10.0/FabTwin.Cli.dll',...args],{stdio:['ignore','ignore','inherit']})
+  const cli=(...args)=>execFileSync('dotnet',['src/FabTwin.Server/bin/Release/net11.0/FabTwin.Cli.dll',...args],{stdio:['ignore','ignore','inherit']})
   const prefix=dir+'/'+scenarioId
   cli('gate3b-run','scenarios/acceptance/'+file+'.yaml',prefix+'.jsonl','--report-dir',prefix)
   const reference=JSON.parse(await readFile(prefix+'/production-summary.json','utf8'))

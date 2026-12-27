@@ -28,7 +28,7 @@ try {
         dotnet build src/FabTwin.Server -c Release -m:1
         if ($LASTEXITCODE) { throw 'Server build failed.' }
     }
-    $dll=Join-Path $root 'src/FabTwin.Server/bin/Release/net10.0/FabTwin.Server.dll'
+    $dll=Join-Path $root 'src/FabTwin.Server/bin/Release/net11.0/FabTwin.Server.dll'
     if (!(Test-Path $dll) -or !(Test-Path frontend/dist/index.html)) {throw 'Build both components first.'}
     $log=Join-Path $folder ("$Port-"+[guid]::NewGuid().ToString('N'))
     $service=Start-Process dotnet -ArgumentList @('"{0}" --port {1}' -f $dll,$Port) -WorkingDirectory $root -WindowStyle Hidden -PassThru -RedirectStandardOutput "$log.log" -RedirectStandardError "$log.err"

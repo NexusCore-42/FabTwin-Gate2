@@ -46,7 +46,7 @@ if(process.env.FABTWIN_CANDIDATE){
 const manifest={candidate:process.env.FABTWIN_CANDIDATE??'3D-R.1 RC02',generatedUtc:new Date().toISOString(),head:git('rev-parse','HEAD'),branch:git('branch','--show-current'),
  status:git('status','--short','-uall','--',...dirs,'*.sln','*.props','global.json','artifacts/gate3b/scenario-verification.json').split('\n'),configuration:'Release',
  os:[platform(),arch(),release()],node:process.version,dotnet:execFileSync('dotnet',['--version'],{encoding:'utf8'}).trim(),
- files,sourceHash:hash(JSON.stringify(files)),differences,backend:sourceOnly?null:build('src/FabTwin.Server/bin/Release/net10.0'),frontend:sourceOnly?null:build('frontend/dist')}
+ files,sourceHash:hash(JSON.stringify(files)),differences,backend:sourceOnly?null:build('src/FabTwin.Server/bin/Release/net11.0'),frontend:sourceOnly?null:build('frontend/dist')}
 writeFileSync(out,JSON.stringify(manifest,null,2))
 console.log(manifest.sourceHash,Object.keys(files).length,differences.slice(0,30))
 if(differences.length)process.exitCode=1

@@ -65,7 +65,7 @@ internal sealed class IntegrationFixture : IDisposable
         var targetDirectory = new DirectoryInfo(AppContext.BaseDirectory);
         var configuration = targetDirectory.Parent?.Name
             ?? throw new InvalidOperationException("The test build configuration could not be resolved.");
-        var cli = Path.Combine(RepositoryRoot, "src", "FabTwin.Cli", "bin", configuration, "net10.0", "FabTwin.Cli.dll");
+        var cli = Path.Combine(RepositoryRoot, "src", "FabTwin.Cli", "bin", configuration, targetDirectory.Name, "FabTwin.Cli.dll");
         Assert.True(File.Exists(cli), $"Build FabTwin.Cli before running integration tests. Expected {cli}.");
 
         var startInfo = new ProcessStartInfo

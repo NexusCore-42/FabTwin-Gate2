@@ -4,7 +4,7 @@ After building from the repository root, try a checkpoint inside a single-lot ru
 
 ```powershell
 $scenario = 'scenarios/acceptance/gate3b_single_lot.yaml'
-$cli = 'src/FabTwin.Cli/bin/Debug/net10.0/FabTwin.Cli.dll'
+$cli = 'src/FabTwin.Cli/bin/Debug/net11.0/FabTwin.Cli.dll'
 dotnet $cli gate3b-pause $scenario partial.jsonl --until 44 partial.snapshot
 dotnet $cli gate3b-resume $scenario partial.jsonl partial.snapshot
 dotnet $cli gate3b-replay partial.jsonl

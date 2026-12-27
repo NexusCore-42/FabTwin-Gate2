@@ -57,7 +57,7 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet build -c Release
-      - run: ./scripts/Invoke-ProductionExperiment.ps1 -Cli src/FabTwin.Cli/bin/Release/net10.0/FabTwin.Cli.dll -Scenario scenarios/acceptance/gate3b_reentrant_fab.yaml -OutputDirectory artifacts/gate3b-r/ci-full -Replications 2 -PauseAt 33 -VerifyIntegrated
+      - run: ./scripts/Invoke-ProductionExperiment.ps1 -Cli src/FabTwin.Cli/bin/Release/net11.0/FabTwin.Cli.dll -Scenario scenarios/acceptance/gate3b_reentrant_fab.yaml -OutputDirectory artifacts/gate3b-r/ci-full -Replications 2 -PauseAt 33 -VerifyIntegrated
       - uses: actions/setup-node@v4
         with:
           node-version: 24

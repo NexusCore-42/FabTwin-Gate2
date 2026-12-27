@@ -12,7 +12,7 @@ pwsh -File scripts/Verify-Gate3dR.ps1 -Port 7461 -IncludeBrowser -IncludePerform
 手工启动已构建版本：
 
 ```powershell
-dotnet src/FabTwin.Server/bin/Release/net10.0/FabTwin.Server.dll --port 7462
+dotnet src/FabTwin.Server/bin/Release/net11.0/FabTwin.Server.dll --port 7462
 ```
 
 打开 http://127.0.0.1:7462/live。新建 interior，Controls 内运行至 85 µs，选择 etch-a 并打开 Tool interior。用 Inject fault 先后在 etch-a 输入原因 A、B。Incidents 中选择实例，填写处置理由并确认。先清 A，核对 B 和冻结阶段。点击提交号查看历史，返回实时。清 B，检查互锁、维护和控制模式后 Resume。正常应有 2 次加工、1 次工序结算。另用 compact 比较动作密度。不要在用户旧服务上验证新接口。
