@@ -7,7 +7,13 @@ namespace FabTwin.Equipment;
 public sealed record FaultInstance(string Id, EquipmentId Equipment, ChamberId? Chamber, string Cause,
     string RaisedBy, SimTime RaisedAt, string CommandId, string? CorrelationId, string? ControlId,
     ImmutableArray<WaferId> Wafers, long Version = 1, string? AcknowledgedBy = null, SimTime? AcknowledgedAt = null,
-    string? ClearedBy = null, SimTime? ClearedAt = null, string? Reason = null);
+    string? ClearedBy = null, SimTime? ClearedAt = null, string? Reason = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PauseEvidence? Pause { get; init; }
+}
+
+public sealed record PauseEvidence(string Activity, long Version, SimTime Due, SimDuration Remaining, long JobVersion);
 public sealed record FaultDecision(EquipmentId Equipment, string Id, long Version, string Reason,
     bool Confirmed, string Operator, ChamberId? Chamber, string Cause);
 
@@ -48,7 +54,12 @@ public sealed partial class EquipmentModule
                 ids = equipment.Chambers.Where(c => c.Definition.Id == affected).SelectMany(c => c.Work?.Wafers ?? []);
             var instance = new FaultInstance("fault/" + command.CommandId, request.Equipment, request.Chamber,
                 request.Cause, command.Source, view.Now, command.CommandId, command.CorrelationId,
-                active?.ControlId, [.. ids.Distinct()]);
+                active?.ControlId, [.. ids.Distinct()])
+            {
+                Pause = equipment.Environment != null && active != null &&
+                    (request.Chamber == null || request.Chamber == active.Chamber)
+                    ? CapturePause(equipment,active,view.Now) : null
+            };
             Publish(draft, FaultRecorded, request.Equipment, instance);
         }
         else if (equipment.FaultHistory?.SingleOrDefault(f => f.Chamber == request.Chamber &&
@@ -85,6 +96,15 @@ public sealed partial class EquipmentModule
 
     private bool RejectUnsafeUnlock(EquipmentState proposed, IReadView view, ITransitionDraft draft)
     {
+        if (proposed.Environment != null && ReadJobs(view,proposed.Definition.Id).Active is { } current &&
+            Read(view,proposed.Definition.Id) is { } original &&
+            (!original.CanAcceptWork || original.Control != EquipmentControl.Remote ||
+             original.Chambers.Any(c => c.Definition.Id == current.Chamber && !c.IsUsable)) &&
+            PauseError(original,current,view) is { } conflict)
+        {
+            draft.Reject($"Engineering review required for {proposed.Definition.Id.Value}: {conflict}");
+            return true;
+        }
         if (!proposed.CanAcceptWork || _productionMode && proposed.Control != EquipmentControl.Remote) return false;
         if (!_productionMode)
         {
@@ -106,6 +126,26 @@ public sealed partial class EquipmentModule
     {
         if (!tool.CanAcceptWork || tool.Control != EquipmentControl.Remote) return "Equipment unavailable or not Remote";
         var material = _material.Read(view);
+        if (tool.Robots.Any(r => r.Definition.Vacuum) != (tool.Environment is not null))
+            return "Missing or unexpected cluster environment";
+        if (tool.Environment is { } env)
+        {
+            if (!env.MatchesStage(jobs.Active?.Stage is null ? null : jobs.Active.Phase) ||
+                env.Permit is { } permit && (jobs.Active?.Operation != permit.Operation || jobs.Active?.Robot != permit.Robot))
+                return "Cluster pressure or permit inconsistent with job";
+            if (env.Permit != null && !tool.Robots.Any(r => r.Transfer is { } t && env.Matches(r.Definition, t)) ||
+                env.Permit == null && env.Door != OpenDoor.Neither ||
+                tool.Robots.Any(r => r.Transfer is { } t && !env.Matches(r.Definition, t)))
+                return "Unconfirmed cluster transfer or door state";
+            if (env.Pressure is Pressure.Pumping or Pressure.Venting &&
+                (jobs.Active?.Stage is not { Location.Kind: WaferLocationKind.LoadLockSlot } stage ||
+                 material.Wafers.Count(w => w.Location == stage.Location) != 1 ||
+                 material.WaferReservations.Any(r => r.Destination == stage.Location || r.Wafer == stage.Wafer)))
+                return "Pressure transition lacks exclusive load lock custody";
+            if (tool.Chambers.Any(c => c.Work?.Kind == ChamberWorkKind.Process) &&
+                env is not { Pressure: Pressure.Vacuum, Door: OpenDoor.Neither, Permit: null })
+                return "Unsafe chamber isolation";
+        }
         foreach (var chamber in tool.Chambers)
         {
             if (chamber.Work is not { Kind: ChamberWorkKind.Process } work) continue;
@@ -130,29 +170,56 @@ public sealed partial class EquipmentModule
                 process.Material.Any(m => m.Origin.Owner != cj.Carrier.Value || material.FindWafer(m.Wafer) is not { } w ||
                     (w.Location.Kind == WaferLocationKind.CarrierSlot ? w.Location != m.Origin :
                         w.Location.Owner != tool.Definition.Id.Value)) ||
-                process.Processed.Length != (process.ProcessingRuns?.Length ?? 0)) return "Process manifest, custody or processing results inconsistent";
+                (process.Batch == true && process.Processed.Length > 0 ? 1 : process.Processed.Length) != (process.ProcessingRuns?.Length ?? 0)) return "Process manifest, custody or processing results inconsistent";
             if (active.WaferIndex < 0 || active.WaferIndex >= process.Material.Length ||
                 process.Material.Select(m => m.Wafer).Distinct().Count() != process.Material.Length ||
                 process.Material.Select(m => m.Origin).Distinct().Count() != process.Material.Length ||
                 !process.Processed.SequenceEqual(process.Material.Take(process.Processed.Length).Select(m => m.Wafer)) ||
-                process.Processed.Length < active.WaferIndex || process.Processed.Length > active.WaferIndex + 1 ||
+                (process.Batch == true
+                    ? process.Processed.Length != 0 && process.Processed.Length != process.Material.Length
+                    : process.Processed.Length < active.WaferIndex || process.Processed.Length > active.WaferIndex + 1) ||
                 process.ProcessingRuns?.Any(string.IsNullOrWhiteSpace) == true ||
                 process.ProcessingRuns?.Distinct().Count() != process.ProcessingRuns?.Length ||
                 process.Interrupted is { Length: > 0 })
                 return "Unverified processing outcome or work manifest";
             var scope = process.Material[active.WaferIndex];
+            if (tool.Environment?.Permit is { } lease && lease.Wafer != scope.Wafer ||
+                active.Stage is { } dwell && dwell.Wafer != scope.Wafer)
+                return "Transfer or dwell wafer differs from active job";
+            if (tool.Environment != null && active.Stage is { } committed &&
+                StageEvidence(tool, material, active, scope, committed, false) is { } invalid) return invalid;
             var processing = tool.Chambers.FirstOrDefault(c => c.Definition.Id == active.Chamber)?.Work;
             if (processing is { Kind: ChamberWorkKind.Process } &&
                 (processing.RecipeId != process.RecipeId || processing.OperationId != active.Operation ||
-                 processing.Wafers.Length != 1 || processing.Wafers[0] != scope.Wafer ||
-                 process.Processed.Length != active.WaferIndex))
+                 (process.Batch == true
+                     ? process.Processed.Length != 0 || !processing.Wafers.SequenceEqual(process.Material.Select(m => m.Wafer))
+                     : processing.Wafers.Length != 1 || processing.Wafers[0] != scope.Wafer ||
+                       process.Processed.Length != active.WaferIndex)))
                 return "WorkManifestMismatch or unknown processing result";
-            if (active.Phase is JobPhase.Vent or JobPhase.BufferOut or JobPhase.NextWafer &&
+            if (active.Phase is JobPhase.Vent or JobPhase.AtmosphereReady or JobPhase.BufferOut or JobPhase.NextWafer &&
                 !process.Processed.Contains(scope.Wafer))
                 return "Unknown processing outcome before wafer return";
             var carrier = material.FindCarrier(cj.Carrier)!;
             var verification = CurrentVerification(view, tool.Definition.Id, new(carrier.Location.Owner), material, cj.Carrier);
-            // Compare the verified slot map after accounting for the one wafer legitimately inside the serial tool.
+            // Serial jobs may remove only the active wafer. A batch also owns the
+            // prefix already loaded into its numbered slots, including during reverse unload.
+            if (process.Batch == true)
+            {
+                var assigned = tool.Chambers.SingleOrDefault(c => c.Definition.Id == active.Chamber);
+                if (assigned == null || FindRecipe(assigned,process.RecipeId)?.Batch is not { } policy ||
+                    process.Material.Length > policy.Maximum || process.Material.Length < policy.Minimum && !policy.Partial)
+                    return "Batch capability mismatch";
+                for (int i=0;i<process.Material.Length;i++)
+                {
+                    var member=process.Material[i];
+                    var actual=material.FindWafer(member.Wafer)!.Location;
+                    var slot=new WaferLocation(WaferLocationKind.ChamberSlot,tool.Definition.Id.Value,assigned.Definition.Id.Value,i+1);
+                    if (i < active.WaferIndex && actual != slot || i > active.WaferIndex && actual != member.Origin ||
+                        i == active.WaferIndex && actual != member.Origin && actual != slot &&
+                        !tool.Robots.Any(r=>r.Transfer?.Wafer == member.Wafer))
+                        return "Batch wafer is outside its assigned slot";
+                }
+            }
             var slots = material.Wafers.Where(w => w.Location.Kind == WaferLocationKind.CarrierSlot &&
                 w.Location.Owner == cj.Carrier.Value).Select(w => w.Location.Slot).ToList();
             foreach (var item in process.Material)
@@ -165,7 +232,7 @@ public sealed partial class EquipmentModule
                 if (!material.EquipmentPositions.Contains(wafer.Location) ||
                     material.Wafers.Count(w => w.Location == wafer.Location) != 1)
                     return "Invalid or conflicting internal wafer position";
-                if (item.Wafer != scope.Wafer) return "Unexpected missing carrier wafer";
+                if (item.Wafer != scope.Wafer && process.Batch != true) return "Unexpected missing carrier wafer";
                 slots.Add(item.Origin.Slot);
             }
             if (slots.Distinct().Count() != slots.Count || verification.ExpectedSlots is not { } expected ||
@@ -176,14 +243,11 @@ public sealed partial class EquipmentModule
         }
         foreach (var robot in tool.Robots)
         {
-            if (robot.Transfer is not { IsPaused: true } t) continue;
-            if (t.EngineeringHold || material.FindWafer(t.Wafer) is not { } wafer ||
-                wafer.Location != t.Effector || wafer.Version != t.WaferVersion ||
-                material.WaferReservations.Count(r => r.Id == t.ReservationId || r.Wafer == t.Wafer ||
-                    r.Destination == t.Destination) != 1 ||
-                !material.WaferReservations.Any(r => r.Id == t.ReservationId && r.Wafer == t.Wafer &&
-                    r.Destination == t.Destination) || material.Wafers.Any(w => w.Location == t.Destination) ||
-                !CanHandleLocation(tool, material, t.Destination)) return "Robot custody, version or destination reservation invalid";
+            if (robot.Transfer is not { } t) continue;
+            var error = tool.Environment != null
+                ? ValidateFlight(tool, material, view, robot, t) : InFlightCustody(material,t);
+            if (error != null) return error;
+            if (!CanHandleLocation(tool,material,t.Destination)) return "TRANSFER_DESTINATION_UNAVAILABLE";
         }
         return null;
     }

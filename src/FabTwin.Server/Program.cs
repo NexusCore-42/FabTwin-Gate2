@@ -25,7 +25,14 @@ var app = builder.Build();
 var scenarios = new[]
 {
     new Scenario("single", "Single lot · automated", "Follow two wafers from stocker to etch and back."),
+    new Scenario("process", "Process Control Lab", "25 wafers · Synthetic etch · R2R"),
+    new Scenario("fdc", "FDC Fault Lab", "6 wafers · FDC · MES Hold"),
+    new Scenario("protocol", "Protocol Lab", "HSMS-SS · ETCH-A · Recipe v2"),
+    new Scenario("rms", "Recipe Lab", "Select a revision and inspect the frozen job recipe."),
+    new Scenario("lab", "Scheduling Lab", "6 lots · 2 tools · CQT / Setup"),
+    new Scenario("mix", "Fab Production Mix", "Re-entry · wafer batches · AMHS"),
     new Scenario("compact", "EFEM · 8 samples", "Bounded trajectory resolution"),
+    new Scenario("cluster", "Vacuum cluster · EFEM / VTM", "Two robots, aligner, pressure cycle and interlocked doors."),
     new Scenario("interior", "EFEM · Load lock · Etch", "Trace each wafer through the buffer, pump-down, etch and vent."),
     new Scenario("manual", "My first wafer lot", "Create and release a lot using available FOUP inventory."),
     new Scenario("six", "Multi-lot virtual fab", "6 lots · 150 wafers · 9 tools · use accelerated mode."),
@@ -39,13 +46,19 @@ var scenarios = new[]
 };
 var sessions = new ConcurrentDictionary<string, LiveSession>();
 LiveSession Get(string id) => sessions.TryGetValue(id, out var found) ? found : throw new KeyNotFoundException("Session not found.");
-LiveSession Create(string scenarioId, string? restore = null)
+LiveSession Create(string scenarioId, string? restore = null, string? policy = null, int? recipeRevision = null, string? mode = null)
 {
     if (!scenarios.Any(s => s.Id == scenarioId)) throw new ArgumentException("Unknown scenario.");
     var file = scenarioId switch
     {
+        "process" => "gate5b_process_control_lab",
+        "fdc" => "gate5b_fdc_fault_lab",
+        "rms" or "protocol" => "gate4b_recipe",
+        "lab" => "gate4a_scheduling_lab",
+        "mix" => "gate4a_production_mix",
         "six" => "gate3b_reentrant_fab",
         "compact" => "gate3dr_compact",
+        "cluster" => "gate3d2_cluster",
         "interior" => "gate3d_internal_transfer",
         "mixed" => "gate3dr1_mixed",
         "communication" => "gate3br1_hold",
@@ -53,6 +66,26 @@ LiveSession Create(string scenarioId, string? restore = null)
         _ => "gate3b_single_lot"
     };
     var source = Gate3bScenarioConfiguration.Load(Path.Combine(root, "scenarios", "acceptance", file + ".yaml"));
+    if(source.ProcessControl is {} profile)
+    {
+        if(recipeRevision!=null && recipeRevision!=profile.Revision || mode!=null && mode is not ("Off" or "MonitorOnly" or "Auto"))
+            throw new ArgumentException("Unqualified process configuration");
+        source=source with {ProcessControl=profile with {Mode=mode??profile.Mode}};
+    }
+    else if(mode!=null) throw new ArgumentException("No process profile");
+    if (scenarioId=="protocol") recipeRevision=2;
+    if (recipeRevision is int revision && restore == null)
+    {
+        if (source.Rms is not { } catalog || !catalog.Releases.Any(r => r.Body.Revision == revision))
+            throw new ArgumentException("Unknown recipe revision.");
+        source = source with { Rms = catalog with { SelectedRevision = revision } };
+    }
+    if (policy != null)
+    {
+        if (source.Mes.Scheduling is not { } settings || !FabTwin.Cim.Rtd.ScheduleSettings.Supported(policy))
+            throw new ArgumentException("Unsupported dispatch policy for scenario.");
+        source = source with { Mes=source.Mes with { Scheduling=settings with { Policy=policy } } };
+    }
     var config = scenarioId switch
     {
         "manual" => LiveOperations.Manual(source),
@@ -115,21 +148,28 @@ app.Use(async (ctx, next) =>
 app.UseWhen(ctx => !ctx.Request.Path.Value!.EndsWith("/stream"), branch => branch.UseResponseCompression());
 app.MapGet("/api/health", () => new { status = "ok", service = "FabTwin.Server", pid = Environment.ProcessId,
     buildId = typeof(LiveSession).Assembly.ManifestModule.ModuleVersionId, apiRevision = "3d-r1.2" });
-app.MapGet("/api/scenarios", () => scenarios);
+app.MapGet("/api/scenarios", () => scenarios.Select(s => new {
+    s.Id, s.Name, s.Description,
+    recipes = s.Id == "rms" ? Gate3bScenarioConfiguration.Load(
+        Path.Combine(root, "scenarios", "acceptance", "gate4b_recipe.yaml")).Rms : null
+}));
 app.MapPost("/api/shutdown", (ShutdownRequest request, HttpContext context) =>
 {
     if (request.Pid != Environment.ProcessId) return Results.BadRequest();
     context.Response.OnCompleted(() => { app.Lifetime.StopApplication(); return Task.CompletedTask; });
     return Results.Ok(new { shutdown = true });
 });
+app.MapGet("/api/sessions/{id}/protocol", (string id) => Get(id).Endpoint.Inspect());
+app.MapPost("/api/sessions/{id}/protocol/{op}", (string id,string op,ProtocolRequest input) =>
+    Get(id).Manage(op,input.Port));
 app.MapGet("/api/sessions", () => sessions.Values.Select(s => s.Summary()));
-app.MapPost("/api/sessions", (CreateRequest request) => Create(request.ScenarioId).Frame());
+app.MapPost("/api/sessions", (CreateRequest request) => Create(request.ScenarioId, policy:request.Policy, recipeRevision:request.RecipeRevision,mode:request.Mode).Frame());
 app.MapGet("/api/sessions/{id}", (string id, long? since) => Get(id).Frame(since));
 app.MapGet("/api/sessions/{id}/history-reference", (string id, string commits) => Get(id).Reference(commits));
 app.MapGet("/api/sessions/{id}/history/{sequence:long}", (string id, long sequence) => Get(id).History(sequence));
 app.MapGet("/api/sessions/{id}/events", (string id, long? after) => Get(id).Events(after ?? 0));
 app.MapPost("/api/sessions/{id}/{action}", (string id, string action, Intent intent) =>
-    Get(id).Apply(action, intent, Create).Frame());
+    Get(id).Apply(action, intent, (scenario, restore) => Create(scenario, restore, Get(id).DispatchPolicy, Get(id).RecipeRevision,Get(id).ControlMode)).Frame());
 app.MapGet("/api/sessions/{id}/stream", async (string id, HttpContext ctx, CancellationToken token) =>
 {
     var run = Get(id);
@@ -177,5 +217,6 @@ finally
     foreach (var session in sessions.Values) session.Dispose();
 }
 record Scenario(string Id, string Name, string Description);
-record CreateRequest(string ScenarioId);
+record CreateRequest(string ScenarioId, string? Policy = null, int? RecipeRevision = null, string? Mode = null);
+record ProtocolRequest(int Port);
 record ShutdownRequest(int Pid);

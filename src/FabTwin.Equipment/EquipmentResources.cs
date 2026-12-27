@@ -41,6 +41,12 @@ public sealed partial class EquipmentModule
             draft.Reject("A confirmed fault instance decision is required.");
             return;
         }
+        if (!add && equipment.Environment?.Permit != null && (request.Decision is null ||
+            equipment.FaultHistory?.SingleOrDefault(f => f.Id == request.Decision.Id)?.AcknowledgedAt is null))
+        {
+            draft.Reject("Verify the held wafer and acknowledge the fault instance before clearing interrupted cluster custody.");
+            return;
+        }
         var priorFaults = chamber?.Faults ?? equipment.Faults;
         if (priorFaults.Contains(request.Cause, StringComparer.Ordinal) == add)
         {
@@ -127,7 +133,7 @@ public sealed partial class EquipmentModule
                     Setup = work.Kind == ChamberWorkKind.Setup ? ChamberSetup.Interrupted : target.Setup
                 });
             }
-            else if (!add && work.IsPaused && equipment.CanAcceptWork && target.IsUsable)
+            else if (!add && work.IsPaused && !work.OperatorHold && equipment.CanAcceptWork && target.IsUsable)
             {
                 var resumed = work with
                 {
@@ -167,6 +173,7 @@ public sealed partial class EquipmentModule
                 var paused = transfer with
                 {
                     IsPaused = true,
+                    CustodyUnverified = equipment.Environment is not null,
                     Version = checked(transfer.Version + 1),
                     Remaining = TimeLeft(transfer.Due, view.Now)
                 };
@@ -181,6 +188,7 @@ public sealed partial class EquipmentModule
                 var resumed = transfer with
                 {
                     IsPaused = false,
+                    CustodyUnverified = false,
                     Version = checked(transfer.Version + 1),
                     Due = view.Now + transfer.Remaining
                 };
@@ -191,7 +199,8 @@ public sealed partial class EquipmentModule
         }
     }
 
-    private void BeginTransfer(CommandEnvelope command, TransferWafer request, IReadView view, ITransitionDraft draft)
+    private void BeginTransfer(CommandEnvelope command, TransferWafer request, IReadView view, ITransitionDraft draft,
+        JobExecution? job = null, JobMaterial? scope = null)
     {
         if (!JobAllowsWork(command, request.Equipment, view, draft))
             return;
@@ -218,6 +227,13 @@ public sealed partial class EquipmentModule
             return;
         }
 
+        if (equipment.Environment is { } env &&
+            (command.Type != AdvanceJobCommand || job == null || scope == null ||
+             equipment.Robots.Any(r => r.Transfer != null)))
+        {
+            draft.Reject("Transfer permission denied by job ownership, pressure, robot zone or door interlock.");
+            return;
+        }
         var effector = new WaferLocation(WaferLocationKind.RobotEndEffector, request.Equipment.Value,
             request.Robot.Value, request.EffectorSlot);
         var transfer = new WaferTransfer(command.CommandId, request.Wafer, effector, request.To,
@@ -226,6 +242,11 @@ public sealed partial class EquipmentModule
         {
             Source = equipment.Definition.Modules.Any(m => m.StageDuration.HasValue) ? request.From : null
         };
+        if (equipment.Environment != null && TransferEvidence(equipment, material, job!, scope!, robot, transfer, true) is { } invalid)
+        {
+            draft.Reject(invalid);
+            return;
+        }
         var move = new WaferMove(request.Wafer, request.From, effector, wafer.Version);
         if (_material.BeginWaferTransfer(view, draft, move, transfer.Destination, transfer.ReservationId) is { } error)
         {
@@ -233,6 +254,13 @@ public sealed partial class EquipmentModule
             return;
         }
 
+        if (equipment.Environment is { } idle)
+            Publish(draft, LockEnvironment.Changed, request.Equipment, idle with
+            {
+                Door = LockEnvironment.RequiredDoor(robot.Definition.Vacuum, request.From.Kind, request.To.Kind)!.Value,
+                Permit = new(transfer.OperationId, request.Robot, transfer.Wafer, request.From, request.To, transfer.ReservationId),
+                Version = checked(idle.Version + 1)
+            });
         Publish(draft, EquipmentFacts.WaferTransferStarted, request.Equipment,
             new RobotChanged(request.Equipment, robot with { Transfer = transfer }));
         RecordWaferObservation(view, draft, request.Equipment, move);
@@ -251,6 +279,11 @@ public sealed partial class EquipmentModule
         }
 
         var material = _material.Read(view);
+        if (equipment.Environment != null && ValidateFlight(equipment, material, view, robot, transfer) is { } invalid)
+        {
+            draft.Reject(invalid);
+            return;
+        }
         if (!CanHandleLocation(equipment, material, transfer.Destination))
         {
             draft.Reject("Wafer transfer destination is no longer accessible.");
@@ -263,6 +296,9 @@ public sealed partial class EquipmentModule
             return;
         }
 
+        if (equipment.Environment is { } leased)
+            Publish(draft, LockEnvironment.Changed, request.Equipment, leased with
+                { Permit = null, Door = OpenDoor.Neither, Version = checked(leased.Version + 1) });
         Publish(draft, EquipmentFacts.WaferTransferCompleted, request.Equipment,
             new RobotChanged(request.Equipment, robot with { Transfer = null }, transfer));
         RecordWaferObservation(view, draft, request.Equipment, move);

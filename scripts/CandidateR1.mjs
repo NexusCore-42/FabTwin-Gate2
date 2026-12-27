@@ -19,6 +19,8 @@ function collect(root,dirs){
   }
  }
  scan('')
+ const fixture='artifacts/gate3b/scenario-verification.json'
+ if(existsSync(resolve(root,fixture)))files[fixture]=hash(readFileSync(resolve(root,fixture)))
  return files
 }
 const dirs=['src','tests','frontend','scripts','configs','scenarios']
@@ -35,10 +37,16 @@ function build(path){
  if(!Object.keys(result).length)throw Error('Empty build')
  return result
 }
-const manifest={candidate:'3D-R.1 RC02',generatedUtc:new Date().toISOString(),head:git('rev-parse','HEAD'),branch:git('branch','--show-current'),
- status:git('status','--short','-uall','--',...dirs).split('\n'),configuration:'Release',
+const sourceOnly=process.argv[5]==='source'
+if(process.env.FABTWIN_CANDIDATE){
+ for(const key of ['frontend/package-lock.json','artifacts/gate3b/scenario-verification.json','src/FabTwin.Equipment/ClusterEvidence.cs','tests/FabTwin.Tests/Integration/ClusterRecoveryEvidenceTests.cs','scenarios/acceptance/gate3d2_cluster.yaml','frontend/scripts/cluster.mjs','scripts/Verify-Gate3d2R.ps1']){
+   if(!files[key])throw Error('Required source missing: '+key)
+ }
+}
+const manifest={candidate:process.env.FABTWIN_CANDIDATE??'3D-R.1 RC02',generatedUtc:new Date().toISOString(),head:git('rev-parse','HEAD'),branch:git('branch','--show-current'),
+ status:git('status','--short','-uall','--',...dirs,'*.sln','*.props','global.json','artifacts/gate3b/scenario-verification.json').split('\n'),configuration:'Release',
  os:[platform(),arch(),release()],node:process.version,dotnet:execFileSync('dotnet',['--version'],{encoding:'utf8'}).trim(),
- files,sourceHash:hash(JSON.stringify(files)),differences,backend:build('src/FabTwin.Server/bin/Release/net10.0'),frontend:build('frontend/dist')}
+ files,sourceHash:hash(JSON.stringify(files)),differences,backend:sourceOnly?null:build('src/FabTwin.Server/bin/Release/net10.0'),frontend:sourceOnly?null:build('frontend/dist')}
 writeFileSync(out,JSON.stringify(manifest,null,2))
 console.log(manifest.sourceHash,Object.keys(files).length,differences.slice(0,30))
 if(differences.length)process.exitCode=1

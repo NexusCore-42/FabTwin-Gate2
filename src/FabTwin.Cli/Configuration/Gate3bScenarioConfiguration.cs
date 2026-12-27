@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using FabTwin.Amhs;
+using FabTwin.ProcessControl;
 using FabTwin.Cim.Mes;
 using FabTwin.Cim.Rtd;
 using FabTwin.Contracts;
@@ -11,6 +12,11 @@ namespace FabTwin.Cli.Configuration;
 public sealed record Gate3bScenarioConfiguration(Gate3aScenarioConfiguration Logistics, ConfigureMes Mes,
     ImmutableArray<LotDefinition> Lots)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public RecipeCatalog? Rms { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public EtchProfile? ProcessControl { get; init; }
+
     public static Gate3bScenarioConfiguration Load(string path) => Gate2ScenarioConfiguration.LoadProduction(path);
 
     public static Gate3bScenarioConfiguration Parse(string text) => Gate2ScenarioConfiguration.ParseProduction(text);
@@ -45,7 +51,57 @@ public sealed partial record Gate2ScenarioConfiguration
         var timing = ReadSection(sections, "production");
         if (timing.Count != 1)
             throw new ScenarioConfigurationException("Gate 3B requires one production transport timing row.");
+        RecipeCatalog? rms = null;
+        var entries = ReadSection(sections,"recipes").ToArray();
+        if (entries.Any(row => row.Fields.ContainsKey("releases")) || timing[0].Fields.ContainsKey("revision"))
+        {
+            var releases = entries.SelectMany(row =>
+            {
+                var versions = Flow<ImmutableArray<RecipeRelease>>(row,"releases");
+                if (versions.IsDefaultOrEmpty || versions.Any(v => v?.Body?.Id != Text(row,"id")))
+                    throw new ScenarioConfigurationException("RMS_INVALID_ID");
+                return versions;
+            }).OrderBy(r => r.Body.Id,StringComparer.Ordinal).ThenBy(r => r.Body.Revision).ToImmutableArray();
+            rms = new RecipeCatalog(releases,PositiveInt(timing[0],"revision"));
+            if (FabTwin.ProcessControl.RecipeModule.Invalid(rms) is { } problem)
+                throw new ScenarioConfigurationException(problem);
+
+        }
         var config = new ConfigureMes(routes, tools, ParseTransportSettings(timing[0]));
+        var batchRecipes = common.Equipment.SelectMany(t => t.Chambers).SelectMany(c => c.Recipes).Any(r => r.Batch != null);
+        if (batchRecipes && !timing[0].Fields.ContainsKey("scheduling"))
+            throw new ScenarioConfigurationException("Wafer batches require production scheduling.");
+        if (timing[0].Fields.ContainsKey("scheduling"))
+        {
+            var settings = Flow<ScheduleSettings>(timing[0],"scheduling");
+            if (!ScheduleSettings.Supported(settings.Policy) || settings.AgingUs < 1 || settings.Limits.IsDefault ||
+                settings.Limits.Any(q => q.MaxUs <= 0 || q.MaxUs > long.MaxValue/101 || q.WarningPercent is < 1 or > 99 ||
+                    q.Action is not ("Warn" or "Hold") || !routes.Any(r => r.Operations.Zip(r.Operations.Skip(1))
+                        .Any(pair => pair.First.Id == q.From && pair.Second.Id == q.To))) ||
+                settings.Limits.DistinctBy(q => (q.From,q.To)).Count() != settings.Limits.Length)
+                throw new ScenarioConfigurationException("Invalid dispatch or queue timing settings.");
+            var caps = ImmutableArray.CreateBuilder<Capability>();
+            foreach (var tool in common.Equipment)
+            foreach (var chamber in tool.Chambers)
+            foreach (var recipe in chamber.Recipes)
+            {
+                var b = recipe.Batch;
+                if (b != null && (b.Minimum < 1 || b.Maximum < 2 || b.Maximum < b.Minimum || b.Maximum > chamber.Capacity ||
+                    b.WaitUs < 1 || tool.Modules.Any(mod => mod.StageDuration.HasValue)))
+                    throw new ScenarioConfigurationException("Invalid wafer batch settings for this chamber.");
+                var duration = recipe.ProcessingDuration.Microseconds;
+                var selected = rms?.Releases.SingleOrDefault(r => r.Body.Id == recipe.RecipeId &&
+                    r.Body.Revision == rms.SelectedRevision && r.Body.Equipment == tool.Id.Value);
+                if (selected is { Approved: true } && recipe.Window is { } range &&
+                    selected.Body.DurationUs >= range.MinUs && selected.Body.DurationUs <= range.MaxUs)
+                    duration = selected.Body.DurationUs;
+                caps.Add(new(tool.Id.Value,recipe.RecipeId,duration,
+                    recipe.SetupDuration.Microseconds,b?.Maximum??1,b?.Minimum??1,b?.WaitUs??0,b?.Partial??false));
+            }
+            if (caps.GroupBy(c => (c.Tool,c.Recipe)).Any(g => g.Distinct().Count() > 1))
+                throw new ScenarioConfigurationException("Scheduling requires consistent capabilities per tool and recipe.");
+            config = config with { Scheduling=settings with { Capabilities=caps.ToImmutable(), Intervals=[] } };
+        }
         if (MesModule.Validate(config) is { } error)
             throw new ScenarioConfigurationException(error);
 
@@ -87,7 +143,21 @@ public sealed partial record Gate2ScenarioConfiguration
             Endpoints = [.. fleet.Endpoints.OrderBy(endpoint => endpoint.Location.Kind)
                 .ThenBy(endpoint => endpoint.Location.Owner, StringComparer.Ordinal).ThenBy(endpoint => endpoint.Location.Slot)]
         };
-        return new Gate3bScenarioConfiguration(new Gate3aScenarioConfiguration(normalized, topology), config, lots);
+        EtchProfile? process=null;
+        if(timing[0].Fields.ContainsKey("processControl"))
+        {
+            process=Flow<EtchProfile>(timing[0],"processControl");
+            if(!process.Valid || rms?.SelectedRevision!=process.Revision || batchRecipes ||
+                rms.Releases.SingleOrDefault(r=>r.Body.Id==process.Recipe && r.Body.Revision==process.Revision)
+                is not {Approved:true} release || tools.Length!=1 || tools[0].Equipment.Value!=release.Body.Equipment ||
+                routes.Any(r=>r.Operations.Any(o=>o.Id!=release.Body.Operation || o.RecipeId!=process.Recipe)) ||
+                lots.Any(l=>l.Product!=release.Body.Product) ||
+                !common.Equipment.Any(t=>t.Id.Value==release.Body.Equipment && t.Chambers.Any(c=>c.Id.Value==release.Body.Chamber &&
+                    c.Recipes.Any(r=>r.RecipeId==process.Recipe && r.Phases==null))))
+                throw new ScenarioConfigurationException("Invalid single-chamber process control profile.");
+        }
+        return new Gate3bScenarioConfiguration(new Gate3aScenarioConfiguration(normalized, topology), config, lots)
+            { Rms=rms,ProcessControl=process };
     }
 
     private static RouteDefinition ParseRoute(Row row)
@@ -131,7 +201,7 @@ public sealed partial record Gate2ScenarioConfiguration
 
     private static ProductionTransportSettings ParseTransportSettings(Row row)
     {
-        CheckFields(row, "timeoutMicroseconds", "pickupMicroseconds", "dockMicroseconds", "completionMicroseconds");
+        CheckFields(row, "timeoutMicroseconds", "pickupMicroseconds", "dockMicroseconds", "completionMicroseconds", "scheduling", "revision", "processControl");
         SimDuration Duration(string key) => new(ReadNonnegativeInt64(Required(row.Fields, key, row.Line), key));
         return new ProductionTransportSettings(Duration("timeoutMicroseconds"), Duration("pickupMicroseconds"),
             Duration("dockMicroseconds"), Duration("completionMicroseconds"));

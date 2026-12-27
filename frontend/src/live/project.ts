@@ -3,9 +3,11 @@ import type { ReplayFrame } from "../app/replay"
 
 type Identifier = { value:string }
 type Duration = { microseconds:number }
-export type Scenario = { id:string; name:string; description:string }
+export type Scenario = { id:string; name:string; description:string; recipes?:Catalog }
+export type Release={body:{id:string;revision:number;durationUs:number;product:string;operation:string;equipment:string;chamber:string};digest:string;approved:boolean}
+export type Catalog={selectedRevision:number;releases:Release[]}
 export type Meta = {
-  id:string; runId:string; scenarioId:string; status:string; business:string; revision:number
+  comparisonKey?:string; id:string; runId:string; scenarioId:string; status:string; business:string; revision:number
   commitSequence:number; stateVersion:number; virtualTime:number; pendingCount:number
   speed:number; actualSpeed:number; unitsPerSecond:number;accelerated:boolean; realTime:boolean; checkpoint:boolean; horizon:number; error?:string
 }
@@ -55,8 +57,9 @@ type Port = {definition:{id:Identifier};accessMode:string;readiness:string;hando
 export type Alarm={id:string;cause:string;equipment:Identifier;chamber?:Identifier;raisedBy:string;raisedAt:Duration;
   acknowledgedAt?:Duration;acknowledgedBy?:string;clearedAt?:Duration;clearedBy?:string;reason?:string;version:number;
   wafers:Identifier[];commandId:string;correlationId?:string;controlId?:string}
-type Equipment = {faultHistory?:Alarm[];definition:{id:Identifier;modules?:{id:string;kind:string;capacity:number}[]};health:string;processing:string;control:string;maintenance:string
-  robots:{definition:{id:Identifier;endEffectors:number;transferDuration:Duration};transfer?:Clocked & {operationId:string;source?:StudioLocation;wafer:Identifier;destination:StudioLocation}}[];chambers:Chamber[];loadPorts:Port[];faults:unknown[]}
+type Environment = {pressure:string;door:string;version:number;permit?:{operation:string;robot:Identifier;wafer:Identifier;reservationId:string}}
+type Equipment = {environment?:Environment;faultHistory?:Alarm[];definition:{id:Identifier;modules?:{id:string;kind:string;capacity:number}[]};health:string;processing:string;control:string;maintenance:string
+  robots:{definition:{id:Identifier;vacuum?:boolean;endEffectors:number;transferDuration:Duration};transfer?:Clocked & {custodyUnverified?:boolean;operationId:string;source?:StudioLocation;wafer:Identifier;destination:StudioLocation}}[];chambers:Chamber[];loadPorts:Port[];faults:unknown[]}
 type Job = {id:string;carrier:Identifier;status:string;recipeId?:string;processJobs?:string[];controlId?:string;reason?:string}
 type JobBook = {controlJobs:Job[];processJobs:Job[];revision:number;active?:{controlId:string;phase:string;stage?:Clocked & {duration:Duration;wafer:Identifier;location:StudioLocation}}}
 type Verification = {carrier?:Identifier;carrierVerified:boolean;slotMapVerified:boolean;accessGranted:boolean}
@@ -98,12 +101,12 @@ export function toolStations(model:Pick<Projection,"equipment"|"wafers"|"carrier
     const motion=transfer?.wafer&&wafers.some(w=>w.id.value===transfer.wafer.value)?{
       source:transfer.source??model.pickPoints?.[transfer.operationId],destination:transfer.destination,
       sampled:!!transfer.source,wafer:transfer.wafer.value}:undefined
-    return {kind,name,status:stage?.isPaused?"Paused":stage?job!.phase:status,carrier,wafers,
+    return {kind,name,vacuum:robot?.definition.vacuum,environment:kind==="LoadLockSlot"?tool?.environment:undefined,status:stage?.isPaused?"Paused":stage?job!.phase:status,carrier,wafers,
       capacity:port?(model.carriers.find(c=>c.id.value===carrier)?.capacity??capacity):capacity,animation,motion,key:port?name:id+"/"+name}
   }
   return [
     ...tool.loadPorts.map(p=>station("LoadPort",p.definition.id.value,p.readiness)),
-    ...(tool.definition.modules??[]).filter(m=>["BufferSlot","LoadLockSlot"].includes(m.kind))
+    ...(tool.definition.modules??[]).filter(m=>["BufferSlot","LoadLockSlot","AlignerSlot"].includes(m.kind))
       .map(m=>station(m.kind,m.id,"Idle",m.capacity)),
     ...tool.robots.map(r=>station("RobotEndEffector",r.definition.id.value,r.transfer?.isPaused?"Paused":r.transfer?"Transferring":"Idle",r.definition.endEffectors??1)),
     ...tool.chambers.map(c=>station("ChamberSlot",c.definition.id.value,c.fault!=="Clear"?"Fault":c.work?.isPaused?"Paused":c.processing))
@@ -160,7 +163,9 @@ export function project(frame:Frame) {
   for(const t of equipment) {
     const id = t.definition.id.value
     const group = mes?.tools.find(r => r.equipment.value === id)?.group
-    const status = t.health !== "Up" ? t.health : t.chambers.some(c => c.fault !== "Clear") ? "Fault" : t.processing
+    const status = t.health !== "Up" ? t.health : t.chambers.some(c => c.fault !== "Clear") ? "Fault" :
+      t.environment?.permit ? (t.robots.some(r=>r.transfer?.isPaused)?"Paused":"Transferring") :
+      t.environment&&books[id]?.active?.stage ? (books[id].active!.stage!.isPaused?"Paused":books[id].active!.phase) : t.processing
     add("equipment",id,status,{group})
     for (const c of t.chambers) {
       const name = c.definition.id.value
@@ -173,7 +178,7 @@ export function project(frame:Frame) {
       add("robot",id+"/"+name,r.transfer ? "Transferring" : "Idle",{name,domainId:name,parentId:id})
     }
     for(const mod of t.definition.modules??[]){
-      if(!["BufferSlot","LoadLockSlot"].includes(mod.kind))continue
+      if(!["BufferSlot","LoadLockSlot","AlignerSlot"].includes(mod.kind))continue
       const stage=books[id]?.active?.stage
       const status=stage?.location.position===mod.id?(stage.isPaused?"Paused":books[id].active!.phase):
         wafers.some(w=>w.location.owner===id&&w.location.position===mod.id)?"Occupied":"Idle"

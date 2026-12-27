@@ -156,6 +156,17 @@ internal static partial class Gate2ScenarioRunner
                 replayAndAuditWallMilliseconds = replayWall.TotalMilliseconds,
                 virtualMetrics = metrics
             });
+            if (checkpoint.State.Get("etch/control") is {} control)
+                WriteReport(directory,"process-control.json",new {control,checkpoint.CommitSequence,
+                    runs=checkpoint.State.Values.Where(e=>e.Key.StartsWith("etch/run/",StringComparison.Ordinal))
+                        .Select(e=>e.Value).OrderBy(e=>e.GetProperty("number").GetInt32())});
+            if (checkpoint.State.Get(RecipeState.Key) is { } rms)
+                WriteReport(directory, "recipe-evidence.json", new
+                {
+                    rms, checkpoint.CommitSequence, checkpoint.Now,
+                    jobs=checkpoint.State.Values.Where(x=>x.Key.StartsWith("device-jobs/",StringComparison.Ordinal))
+                        .OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>new { equipment=x.Key, jobs=x.Value })
+                });
             WriteReport(directory, "invariants-report.json", audit.InvariantReport);
             WriteReport(directory, "dispatch-decisions.json", new { decisions = mes?.Decisions ?? [], waits = mes?.Waits ?? [] });
             WriteReport(directory, "route-history.json", audit.RouteHistory);

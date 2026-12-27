@@ -1,0 +1,77 @@
+{
+  "single": {
+    "id": "ec14ffe2a6a54df897c446e99b30cfab",
+    "hash": "1406184095d0bffe334b0203d7f0ed00292b18bd03ef4ee7266023ad2e032058",
+    "commit": 159,
+    "stateHash": "37ec42862b539110059f70867cd28a671732b8619ada2aa81303b32cc197a2ac",
+    "metrics": {
+      "admittedLotCount": 1,
+      "releasedLotCount": 1,
+      "completedLotCount": 1,
+      "heldLotCount": 0,
+      "failedLotCount": 0,
+      "cancelledLotCount": 0,
+      "wip": 0,
+      "completedWaferCount": 2,
+      "waferThroughputPerVirtualHour": 28800000,
+      "averageLotCycleMicroseconds": 94,
+      "lastLotCompletionMicroseconds": 99,
+      "operationVisitCount": 1,
+      "completedOperationVisitCount": 1,
+      "averageOperationVisitCycleMicroseconds": 94,
+      "linkedProcessingRunCount": 2
+    },
+    "audit": true,
+    "replay": true
+  },
+  "interior": {
+    "id": "c9655ade589644e184c04e18bd98ad79",
+    "hash": "61c64a367001ea2dfdac4a7637b8d1d56478cf7f57269a80196102e5bfb7b111",
+    "commit": 431,
+    "stateHash": "4dcd970b681d7e93ca4f6c65e90c58fe1ce5a662dbd1adf940900d89cf5fccae",
+    "metrics": {
+      "admittedLotCount": 1,
+      "releasedLotCount": 1,
+      "completedLotCount": 1,
+      "heldLotCount": 0,
+      "failedLotCount": 0,
+      "cancelledLotCount": 0,
+      "wip": 0,
+      "completedWaferCount": 2,
+      "waferThroughputPerVirtualHour": 4800000,
+      "averageLotCycleMicroseconds": 504,
+      "lastLotCompletionMicroseconds": 509,
+      "operationVisitCount": 1,
+      "completedOperationVisitCount": 1,
+      "averageOperationVisitCycleMicroseconds": 504,
+      "linkedProcessingRunCount": 2
+    },
+    "audit": true,
+    "replay": true
+  },
+  "cluster": {
+    "id": "970ab88ed78e4b6f8b24c96156654a03",
+    "hash": "49e0fa1185659f1b75000e9ea168a2383a93d61ad6d55433469ea97b1964ee25",
+    "commit": 475,
+    "stateHash": "fb02f93e8e9eddec99e9cd8527fce1f6628078a065033503e3ee5ee64943220f",
+    "metrics": {
+      "admittedLotCount": 1,
+      "releasedLotCount": 1,
+      "completedLotCount": 1,
+      "heldLotCount": 0,
+      "failedLotCount": 0,
+      "cancelledLotCount": 0,
+      "wip": 0,
+      "completedWaferCount": 2,
+      "waferThroughputPerVirtualHour": 4800000,
+      "averageLotCycleMicroseconds": 552,
+      "lastLotCompletionMicroseconds": 557,
+      "operationVisitCount": 1,
+      "completedOperationVisitCount": 1,
+      "averageOperationVisitCycleMicroseconds": 552,
+      "linkedProcessingRunCount": 2
+    },
+    "audit": true,
+    "replay": true
+  }
+}

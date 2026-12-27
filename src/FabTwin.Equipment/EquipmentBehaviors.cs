@@ -201,7 +201,7 @@ public sealed partial class EquipmentModule
             Expire();
             return;
         }
-        var duration = FirstProcessingDuration(capability);
+        var duration = EffectiveDuration(capability,null);
         var work = new ChamberWork(command.CommandId, 1, ChamberWorkKind.Process, batch.Recipe, [.. batch.Wafers.Select(item => item.Wafer)],
             view.Now + duration, duration, false);
         Publish(draft, BatchUpdatedFact, tick.Equipment, batch with { Status = SpecialRunStatus.Running });

@@ -7,14 +7,17 @@ function Decision({work,f}:{work:Work;f:Alarm}){
   const t=useText()
   const [reason,setReason]=useState("")
   const [confirmed,setConfirmed]=useState(false)
+  const verify=!f.acknowledgedAt&&work.model.equipment.find(e=>e.definition.id.value===f.equipment.value)
+    ?.robots.some(r=>r.transfer?.custodyUnverified)
   const disabled=!work.enabled||!reason.trim()||!confirmed||!work.actor.trim()
   const send=(action:string)=>work.send(action,{operator:work.actor,reason,confirmed,equipmentId:f.equipment.value,
     faultId:f.id,version:f.version})
   return <div className="ls-actions">
+    {verify&&<strong>{t("Verify wafer custody before acknowledgment")}</strong>}
     <input aria-label={t("Reason")} placeholder={t("Reason")} value={reason} onChange={e=>setReason(e.target.value)}/>
     <label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>{work.actor} · {t("Confirm decision")}</label>
     {!f.acknowledgedAt&&<button data-action="ack-fault" disabled={disabled} onClick={()=>void send("ack-fault")}>{t("Acknowledge")}</button>}
-    <button data-action="clear-fault" disabled={disabled} onClick={()=>void send("clear-fault")}>{t("Clear this fault")}</button>
+    <button data-action="clear-fault" disabled={disabled||verify} onClick={()=>void send("clear-fault")}>{t("Clear this fault")}</button>
     {!work.enabled&&t("Read only")}
   </div>
 }
@@ -39,6 +42,10 @@ export function FaultCenter(work:Work & {query:string}){
       const commit=frame.faultCommits?.[f.id],id=f.equipment.value
       const tool=model.equipment.find(e=>e.definition.id.value===id)!
       const others=active.filter(a=>a.id!==f.id&&a.equipment.value===id)
+      const env=tool.environment,job=model.books[id]?.active
+      const arm=tool.robots.find(r=>r.transfer)
+      const wafer=arm?.transfer?.wafer??job?.stage?.wafer??f.wafers[0]
+      const actual=model.wafers.find(w=>w.id.value===wafer?.value)?.location
       return <tr key={f.id} data-fault={f.cause}>
         <td><button onClick={()=>{work.select(f.chamber?id+"/"+f.chamber.value:id);work.openTool(id)}}>{id} {f.chamber?.value}</button>
           <strong>{f.cause}</strong> · {t(f.clearedAt?"Cleared":f.acknowledgedAt?"Acknowledged":"Active")}
@@ -46,6 +53,13 @@ export function FaultCenter(work:Work & {query:string}){
           {commit!=null&&<button onClick={()=>work.inspect(commit)}>#{commit}</button>}</td>
         <td>{t(impact(f))} · {lotOf(f)} {f.controlId}
           {!f.clearedAt&&<p>{t("Other alarms")} {others.length} · {others.map(a=>a.cause).join(", ")} · {t(tool.maintenance)} / {t(tool.control)}</p>} {f.wafers.map(w=><button key={w.value} onClick={()=>work.select(w.value)}>{w.value}</button>)}
+          {env&&!f.clearedAt&&<details data-recovery-evidence><summary>{t("Check custody and reservation")}</summary>
+            <p>{id} · {f.chamber?.value} · {arm?.definition.id.value} · {wafer?.value} · {job&&t(job.phase)}</p>
+            <p>{locationName(actual)} → {locationName(arm?.transfer?.destination??job?.stage?.location??actual)}</p>
+            <p>{t(env.pressure)} · {t(env.door==="Neither"?"Doors closed":env.door==="Vacuum"?"Vacuum door open":"Atmospheric door open")}</p>
+            <p>{arm?.transfer?.custodyUnverified?t("Verify wafer custody before acknowledgment"):t("Committed locations")}</p>
+            <code>{env.permit?.reservationId}</code>
+          </details>}
           <details><summary>{f.id} · v{f.version}</summary><pre>{JSON.stringify(f,null,2)}</pre></details></td>
         <td>{f.clearedAt?f.clearedBy+" · "+f.clearedAt.microseconds+" µs · "+f.reason:
           <Decision key={frame.id+":"+frame.revision+":"+f.version} f={f} work={work}/>}</td>

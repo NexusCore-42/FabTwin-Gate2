@@ -1,0 +1,10 @@
+.ls-recipes{flex:1;overflow:auto;padding:18px 3%;background:#f4f7fc;color:#182f50}
+.ls-recipes [role=alert]{background:#fff2e4;color:#8e390a;padding:14px;border-left:4px solid #d56818}
+.recipe-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(430px,100%),1fr));gap:18px}
+.recipe-grid article{background:white;border:1px solid #cad9ef;padding:16px;border-radius:10px;overflow-wrap:anywhere}
+.recipe-grid article>div{padding:14px;border:1px solid #e2ebfa;border-radius:7px;margin-top:10px}
+.recipe-grid [data-selected=true]{background:#edf5ff;border-color:#4283e9}
+.recipe-grid code{font-size:12px;color:#365b88}
+.recipe-grid form{display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin-top:14px}
+.recipe-grid label{display:flex;align-items:center;gap:6px}
+.recipe-grid button{color:#aa3813}

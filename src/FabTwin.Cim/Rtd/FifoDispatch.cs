@@ -24,7 +24,11 @@ public interface IDispatchResources
 }
 
 public sealed record DispatchCandidate(string LotId, string VisitId, string Group, EquipmentId? Equipment,
-    LoadPortId? Port, string? Rejection);
+    LoadPortId? Port, string? Rejection)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public RankDetails? Rank { get; init; }
+}
 public sealed record DispatchDecision(string Id, string PolicyVersion, string TieBreak, SimTime At,
     ImmutableArray<DispatchCandidate> Candidates, DispatchCandidate? Selected);
 
@@ -84,10 +88,21 @@ internal static class FifoDispatch
                     var dispatch = view as IDispatchView ?? throw new InvalidOperationException("Missing production resource authority.");
                     candidate = candidate with { Rejection = dispatch.Authority.Validate(candidate, operation.RecipeId, lot.Home) };
                 }
+                if (state.Scheduling is { } settings)
+                {
+                    var rank = settings.Estimate(state,lot,visit,tool.Equipment.Value,operation.RecipeId,view.Now.Microseconds);
+                    candidate = candidate with { Rank = rank, Rejection = candidate.Rejection ?? rank.Blocked };
+                }
                 candidates.Add(candidate);
                 if (candidate.Rejection is null && selected is null)
                     selected = candidate;
             }
+        }
+        if (state.Scheduling is { } policy)
+        {
+            var ordered = policy.Rank(candidates.Where(c => c.Rejection == null))
+                .Concat(candidates.Where(c => c.Rejection != null)).ToImmutableArray();
+            return new(ordered, ordered.FirstOrDefault(c => c.Rejection == null));
         }
         return new(candidates.ToImmutable(), selected);
     }

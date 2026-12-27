@@ -12,6 +12,7 @@ using FabTwin.Eap;
 using FabTwin.Equipment;
 using FabTwin.Material;
 using FabTwin.Persistence;
+using FabTwin.ProcessControl;
 using FabTwin.Simulation;
 
 namespace FabTwin.Cli;
@@ -132,7 +133,7 @@ internal static partial class Gate2ScenarioRunner
     {
         var material = new MaterialModule();
         var equipment = new EquipmentModule(material, new EapReportLink(),
-            recipes is { } catalog ? new CatalogValidator(catalog) : null, productionMode);
+            recipes is { } catalog ? new CatalogValidator(catalog) : null, productionMode) { BlockAfterReturn = productionMode ? EtchBridge.Block : null, StartBlocked = productionMode ? QueueProjection.Blocked : null, RecipeAuthority = productionMode ? new RecipeGateway() : null };
         var eap = new EapModule(equipment);
         var handlers = ImmutableDictionary.CreateBuilder<string, ICommandHandler>(StringComparer.Ordinal);
         handlers.AddRange(material.Handlers);
@@ -146,12 +147,18 @@ internal static partial class Gate2ScenarioRunner
             handlers.AddRange(mcs.Handlers);
             if (productionMode)
             {
+                var rms = new RecipeModule();
+                handlers.Add(RecipeModule.Publish,rms);
+                handlers.Add(RecipeModule.Withdraw,rms);
                 var mes = new MesModule(material, new Gate3bDispatchResources());
                 var host = new ProductionHostBoundary(mes);
                 foreach (var type in mes.Handlers.Keys)
                     handlers.Add(type, host);
                 foreach (var type in handlers.Keys.ToArray())
-                    handlers[type] = new LiveFaultRules.Observe(handlers[type]);
+                    handlers[type] = new LiveFaultRules.Observe(new EtchBridge(handlers[type]));
+                var etch=new EtchModule();
+                foreach(var type in new[]{EtchModule.Configure,EtchModule.Inject,EtchModule.Sample,EtchModule.Measure,EtchModule.Evaluate})
+                    handlers.Add(type,etch);
                 handlers.Add(LiveFaultRules.Arm, new LiveFaultRules());
                 return (handlers.ToImmutable(), new ScenarioReducer(material, new EquipmentReducer(), fleet, eap, "fleet", mcs, mes),
                     [mcs, host, fleet]);
@@ -181,6 +188,13 @@ internal static partial class Gate2ScenarioRunner
             commands.Add(Seed("seed/eap", EapModule.Configure, EapModule.StateKey, eap, source));
         if (production is not null)
         {
+            if (production.Rms is { } catalog)
+                commands.Add(Seed("seed/rms",RecipeModule.Publish,RecipeState.Key,catalog,source));
+            if(production.ProcessControl is {} profile)
+            {
+                var release=production.Rms!.Releases.Single(r=>r.Body.Id==profile.Recipe && r.Body.Revision==profile.Revision);
+                commands.Add(Seed("seed/etch",EtchModule.Configure,EtchState.Key,new EtchSeed(profile,configuration.Seed,release),source));
+            }
             commands.Add(Seed("seed/mes", MesCommands.Configure, MesModule.StateKey, production.Mes, source));
             foreach (var lot in production.Lots)
                 commands.Add(Seed($"seed/lot/{lot.Id}", MesCommands.Admit, MesModule.StateKey, lot, source));
@@ -188,7 +202,7 @@ internal static partial class Gate2ScenarioRunner
 
         foreach (var command in configuration.Commands)
         {
-            if (command.Type is MaterialModule.SeedCommand or MaterialModule.AdmitCommand or LiveFaultRules.Arm or EquipmentCommands.Configure or AmhsCommands.Configure or
+            if (command.Type is EtchModule.Configure or EtchModule.Measure or EtchModule.Sample or EtchModule.Evaluate or RecipeModule.Publish or MaterialModule.SeedCommand or MaterialModule.AdmitCommand or LiveFaultRules.Arm or EquipmentCommands.Configure or AmhsCommands.Configure or
                 EquipmentCommands.Finish or EquipmentCommands.CompleteTransfer or "equipment.advance-job" or "amhs.advance" or "amhs.timeout" or
                 "equipment.batch.evaluate" or "equipment.metrology.finish" ||
                 command.Type.StartsWith("eap.", StringComparison.Ordinal) && command.Type != EapModule.Send &&
@@ -318,10 +332,13 @@ internal static partial class Gate2ScenarioRunner
     private sealed class ScenarioReducer(IStateReducer material, IStateReducer equipment,
         IStateReducer amhs, IStateReducer eap, string transportModule, IStateReducer? mcs = null, IStateReducer? mes = null) : IStateReducer
     {
+        private readonly RecipeModule rms = new();
         public SimulationState Apply(Fact fact, SimulationState state) => fact.Module switch
         {
+            "etch" when mes is not null => EtchModule.Apply(fact,state),
+            "rms" when mes is not null => rms.Apply(fact,state),
             "material" => material.Apply(fact, state),
-            "equipment" => equipment.Apply(fact, state),
+            "equipment" => QueueProjection.Observe(fact,equipment.Apply(fact, state)),
             "mcs" when mcs is not null => mcs.Apply(fact, state),
             "mes" when mes is not null => mes.Apply(fact, state),
             "engineering" when mes is not null => LiveFaultRules.Apply(fact, state),

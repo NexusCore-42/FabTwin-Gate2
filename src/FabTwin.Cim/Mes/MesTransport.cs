@@ -21,6 +21,7 @@ public sealed partial class MesModule
             .OrderBy(item => item.StartedAt).ThenBy(item => item.Id, StringComparer.Ordinal))
         {
             var lot = state.Lots.Single(item => item.Definition.Id == visit.LotId);
+            if (lot is { Status: LotState.Held, Reason: "CQT_EXPIRED" }) continue;
             if ((NextTransport(visit, lot, ledger, orders) ?? NextEquipment(visit, lot, state, ledger, orders, view)) is not { } step)
                 continue;
             return new(FormattableString.Invariant($"mes-step/{visit.Id}/{visit.Version}"), MesCommands.Advance, 1,

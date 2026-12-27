@@ -20,7 +20,15 @@ public enum ChamberWorkKind { Setup, Process, Service }
 
 public sealed record RecipePhase(string Name, SimDuration Duration);
 public sealed record RecipeCapability(string RecipeId, SimDuration SetupDuration, SimDuration ProcessingDuration,
-    ImmutableArray<RecipePhase>? Phases = null);
+    ImmutableArray<RecipePhase>? Phases = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public WaferBatch? Batch { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public RecipeWindow? Window { get; init; }
+}
+public record RecipeWindow(long MinUs, long MaxUs);
+public record WaferBatch(int Minimum, int Maximum, long WaitUs, bool Partial);
 public sealed record ChamberDefinition(ChamberId Id, int Capacity, ImmutableArray<RecipeCapability> Recipes);
 public enum ReaderQuality { Good, Failed, Unknown, Stale }
 public sealed record PortSensor(ReaderQuality Quality = ReaderQuality.Good, string? ReportedId = null,
@@ -34,6 +42,8 @@ public sealed record RobotDefinition(RobotId Id, int EndEffectors, SimDuration T
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public int? TrajectorySegments { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Vacuum { get; init; }
 }
 public sealed record PositionModuleDefinition(string Id, WaferLocationKind Kind, int Capacity)
 {
@@ -52,7 +62,11 @@ public sealed record EquipmentDefinition(
 
 public sealed record ChamberWork(
     string OperationId, long Version, ChamberWorkKind Kind, string RecipeId, ImmutableArray<WaferId> Wafers,
-    SimTime Due, SimDuration Remaining, bool IsPaused, int PhaseIndex = 0);
+    SimTime Due, SimDuration Remaining, bool IsPaused, int PhaseIndex = 0)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool OperatorHold { get; init; }
+}
 
 public sealed record ChamberState(
     ChamberDefinition Definition, ChamberAvailability Availability, ChamberProcessing Processing,
@@ -77,6 +91,8 @@ public sealed record WaferTransfer(
     public bool EngineeringHold { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public WaferLocation? Source { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CustodyUnverified { get; init; }
 }
 
 public sealed record RobotState(RobotDefinition Definition, WaferTransfer? Transfer);
@@ -88,6 +104,8 @@ public sealed record EquipmentState(
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ImmutableArray<FaultInstance>? FaultHistory { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LockEnvironment? Environment { get; init; }
     public static string Key(EquipmentId id) => $"equipment/{id.Value}";
 
     public EquipmentHealth Health => !Faults.IsEmpty || !Chambers.Any(chamber => chamber.IsUsable)
@@ -107,7 +125,8 @@ public sealed record EquipmentState(
             ChamberProcessing.Idle, ChamberSetup.Unconfigured, null, [], null))],
         [.. definition.LoadPorts.Select(port => new LoadPortState(port, null,
             PortTransferReadiness.Ready, port.AccessMode, PortRecovery.Clear))],
-        [.. definition.Robots.Select(robot => new RobotState(robot, null))]);
+        [.. definition.Robots.Select(robot => new RobotState(robot, null))])
+        { Environment = definition.Robots.Any(r => r.Vacuum) ? new LockEnvironment() : null };
 }
 
 public sealed record SetupChamber(EquipmentId Equipment, ChamberId Chamber, string RecipeId);

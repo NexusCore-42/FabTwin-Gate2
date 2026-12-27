@@ -18,7 +18,8 @@ public sealed class ProjectGraphTests
             ["FabTwin.Server"] = ["FabTwin.Cli"],
             ["FabTwin.Simulation"] = ["FabTwin.Contracts"],
             ["FabTwin.Persistence"] = ["FabTwin.Contracts"],
-            ["FabTwin.Cli"] = ["FabTwin.Contracts", "FabTwin.Persistence", "FabTwin.Simulation", "FabTwin.Equipment", "FabTwin.Material", "FabTwin.Amhs", "FabTwin.Eap", "FabTwin.Cim"],
+            ["FabTwin.Cli"] = ["FabTwin.Contracts", "FabTwin.Persistence", "FabTwin.Simulation", "FabTwin.Equipment", "FabTwin.Material", "FabTwin.Amhs", "FabTwin.Eap", "FabTwin.Cim", "FabTwin.ProcessControl"],
+            ["FabTwin.ProcessControl"] = ["FabTwin.Contracts"],
             ["FabTwin.Material"] = ["FabTwin.Contracts"],
             ["FabTwin.Equipment"] = ["FabTwin.Contracts"],
             ["FabTwin.Amhs"] = ["FabTwin.Contracts"],
@@ -31,7 +32,13 @@ public sealed class ProjectGraphTests
         foreach (var (name, path) in paths)
         {
             var project = XDocument.Load(path);
-            Assert.Empty(project.Descendants("PackageReference"));
+            if (Path.GetFileNameWithoutExtension(path) == "FabTwin.Server")
+            {
+                var codec = Assert.Single(project.Descendants("PackageReference"));
+                Assert.Equal("Secs4Net",(string?)codec.Attribute("Include"));
+                Assert.Equal("3.1.0",(string?)codec.Attribute("Version"));
+            }
+            else Assert.Empty(project.Descendants("PackageReference"));
             var references = project.Descendants("ProjectReference").Select(reference =>
             {
                 var include = (string?)reference.Attribute("Include")

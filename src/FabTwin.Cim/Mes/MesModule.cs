@@ -19,7 +19,7 @@ public sealed partial class MesModule(IMaterialTransitions material, IDispatchRe
 
     public IReadOnlyDictionary<string, ICommandHandler> Handlers =>
         new[] { MesCommands.Authorize, MesCommands.Verify, MesCommands.Configure, MesCommands.Admit, MesCommands.AdmitManual,
-            MesCommands.Release, MesCommands.Hold,
+            ScheduleTick, MesCommands.Release, MesCommands.Hold,
             MesCommands.ReleaseHold, MesCommands.Cancel, MesCommands.OpenVisit, MesCommands.Dispatch, MesCommands.Advance }
             .ToImmutableDictionary(type => type, _ => (ICommandHandler)this, StringComparer.Ordinal);
 
@@ -72,6 +72,11 @@ public sealed partial class MesModule(IMaterialTransitions material, IDispatchRe
             Admit(state, CanonicalJson.Deserialize<LotDefinition>(command.Payload), view, draft, command.Type == MesCommands.Admit);
             return;
         }
+        if (command.Type == ScheduleTick)
+        {
+            CheckDeadline(command, state, view, draft);
+            return;
+        }
         if (command.Type == MesCommands.OpenVisit)
         {
             if (command.CausationId is null)
@@ -120,6 +125,9 @@ public sealed partial class MesModule(IMaterialTransitions material, IDispatchRe
                 !string.IsNullOrWhiteSpace(action.Reason):
                 Change(draft, HeldFact, lot with { BeforeHold = lot.Status, Status = LotState.Held, Reason = action.Reason });
                 break;
+            case MesCommands.ReleaseHold when lot.Reason == "CQT_EXPIRED":
+                draft.Reject("An expired queue window requires engineering disposition.");
+                return;
             case MesCommands.ReleaseHold when lot is { Status: LotState.Held, BeforeHold: { } before }:
                 Change(draft, HoldReleasedFact, lot with { Status = before, BeforeHold = null, Reason = null });
                 break;
@@ -147,7 +155,7 @@ public sealed partial class MesModule(IMaterialTransitions material, IDispatchRe
             if (Validate(configuration) is { } error)
                 throw new InvalidDataException(error);
             return state.Set(StateKey, Encode(new MesState(configuration.Routes, [])
-                { Tools = configuration.Tools ?? [], Transport = configuration.Transport }));
+                { Scheduling = configuration.Scheduling, Tools = configuration.Tools ?? [], Transport = configuration.Transport }));
         }
         if (current is not { } value)
             throw new InvalidDataException("MES must be configured before applying lot facts.");

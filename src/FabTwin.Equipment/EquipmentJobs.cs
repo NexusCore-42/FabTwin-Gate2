@@ -13,11 +13,17 @@ public sealed record ProcessJob(string Id, CarrierId Carrier, string RecipeId, I
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ImmutableArray<string>? ProcessingRuns { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Batch { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RequestedDigest { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RecipeSnapshot? Snapshot { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ImmutableArray<WaferId>? Interrupted { get; init; }
 }
 public sealed record ControlJob(string Id, CarrierId Carrier, ImmutableArray<string> ProcessJobs, ControlJobStatus Status,
     string CreatedBy, string? StartedBy = null, string? Reason = null);
-public enum JobPhase { ChooseResources, Load, Process, Return, NextWafer, BufferIn, PumpDown, Vent, BufferOut }
+public enum JobPhase { ChooseResources, Load, Process, Return, NextWafer, BufferIn, PumpDown, Vent, BufferOut, Align, VacuumReady, AtmosphereReady }
 public sealed record InternalStage(WaferId Wafer, WaferLocation Location, SimTime Due, SimDuration Duration,
     SimDuration Remaining, bool IsPaused);
 public sealed record JobExecution(string ControlId, int ProcessIndex, int WaferIndex, JobPhase Phase, long Version,
@@ -56,6 +62,29 @@ public sealed partial class EquipmentModule
             _ => null
         };
 
+        EquipmentResponse Deny(CreateProcessJob job,string code)
+        {
+            var catalog = CanonicalJson.Deserialize<RecipeState>(view.Get(RecipeState.Key)!.Value);
+            var denial = new RecipeDenial(code,request.Equipment.Value,job.RecipeId,catalog.Catalog.SelectedRevision,job.JobId,view.Now);
+            draft.Publish(new(RecipeState.Denied,1,job.JobId,"rms",CanonicalJson.Deserialize<JsonElement>(CanonicalJson.Serialize(denial))));
+            return Reject(code);
+        }
+
+        string? Obtain(CreateProcessJob job,out RecipeRelease? release,out string? visit)
+        {
+            release=null;
+            visit=null;
+            if (view.Get(RecipeState.Key)==null) return null;
+            if (RecipeAuthority==null) return "RMS_UNAVAILABLE";
+            if (RecipeAuthority.Request(view,request.Equipment,job,out release,out visit) is { } error) return error;
+            if (release==null || visit==null) return "RMS_VERSION_MISSING";
+            var body=release.Body;
+            var chamber=equipment.Chambers.SingleOrDefault(c=>c.Definition.Id.Value==body.Chamber);
+            if (chamber==null || !chamber.IsUsable || FindRecipe(chamber,job.RecipeId) is not { } capability)
+                return "RMS_CHAMBER_MISMATCH";
+            return InWindow(capability,body.DurationUs) ? null : "RMS_PARAMETER_RANGE";
+        }
+
         EquipmentResponse CreateProcess(CreateProcessJob job)
         {
             if (!HasNewJobId(ledger, job.JobId) || string.IsNullOrWhiteSpace(job.RecipeId) ||
@@ -72,8 +101,9 @@ public sealed partial class EquipmentModule
             if (scope.Any(wafer => wafer is null || wafer.Location.Kind != WaferLocationKind.CarrierSlot ||
                 wafer.Location.Owner != job.Carrier.Value))
                 return Reject("Process material does not match the carrier slot map.");
+            if (Obtain(job,out var release,out _) is { } denial) return Deny(job,denial);
             var process = new ProcessJob(job.JobId, job.Carrier, job.RecipeId,
-                [.. scope.Select(wafer => new JobMaterial(wafer!.Id, wafer.Location))], ProcessJobStatus.Created, [], request.RequestId);
+                [.. scope.Select(wafer => new JobMaterial(wafer!.Id, wafer.Location))], ProcessJobStatus.Created, [], request.RequestId) { RequestedDigest=release?.Digest };
             ChangeJobs(view, draft, request.Equipment, ledger with { ProcessJobs = ledger.ProcessJobs.Add(process) }, JobCreatedFact);
             return new(request.RequestId, true, null);
         }
@@ -107,6 +137,18 @@ public sealed partial class EquipmentModule
                 equipment.Control != EquipmentControl.Remote || IsSpecialBusy(ReadBehavior(view, request.Equipment)) ||
                 !HasVerifiedCarrier(equipment, view, _material.Read(view), control.Carrier))
                 return Reject("Only the head of the queue may start on an idle, ready device with verified material.");
+            if (view.Get(RecipeState.Key)!=null)
+            {
+                foreach (var processId in control.ProcessJobs)
+                {
+                    var pj=ledger.ProcessJobs.Single(p=>p.Id==processId);
+                    var intent=new CreateProcessJob(pj.Id,pj.Carrier,pj.RecipeId,[..pj.Material.Select(w=>w.Wafer)]);
+                    if (Obtain(intent,out var release,out var visit) is { } denial) return Deny(intent,denial);
+                    if (release!.Digest!=pj.RequestedDigest) return Deny(intent,"RMS_DIGEST_MISMATCH");
+                    var snapshot=new RecipeSnapshot(release.Body,release.Digest,visit!,pj.Id,control.Id,view.Now);
+                    ledger=ledger with { ProcessJobs=ledger.ProcessJobs.Replace(pj,pj with { Snapshot=snapshot }) };
+                }
+            }
             var active = new JobExecution(control.Id, 0, 0, JobPhase.ChooseResources, 1);
             var running = control with { Status = ControlJobStatus.Running, StartedBy = request.RequestId };
             var revised = ledger with { Active = active, ControlJobs = ledger.ControlJobs.Replace(control, running) };
@@ -163,6 +205,12 @@ public sealed partial class EquipmentModule
         EquipmentResponse Reject(string reason) => new(request.RequestId, false, reason);
     }
 
+    private static bool InWindow(RecipeCapability recipe,long duration) =>
+        recipe.Window is { MinUs: > 0 } bounds && recipe.Phases == null &&
+        duration>=bounds.MinUs && duration<=bounds.MaxUs;
+
+    public Func<CommandEnvelope,IReadView,ITransitionDraft,bool>? BlockAfterReturn { get; init; }
+
     private void PlanJobStep(CommandEnvelope command, AdvanceJob tick, IReadView view, ITransitionDraft draft)
     {
         var ledger = ReadJobs(view, tick.Equipment);
@@ -184,9 +232,10 @@ public sealed partial class EquipmentModule
         if (active.Phase == JobPhase.ChooseResources)
         {
             chamber = tool.Chambers.FirstOrDefault(item => item.IsUsable && item.Work is null && HasProcessCapacity(tool, item, view) &&
+                (process.Snapshot == null || item.Definition.Id.Value == process.Snapshot.Body.Chamber) &&
                 FindRecipe(item, process.RecipeId) is not null && !material.Wafers.Any(wafer =>
                     IsChamberLocation(wafer.Location, tick.Equipment, item.Definition.Id)));
-            robot = tool.Robots.FirstOrDefault(item => item.Transfer is null);
+            robot = tool.Robots.FirstOrDefault(item => !item.Definition.Vacuum && item.Transfer is null);
             string? validationError = _recipeValidator?.Validate(view, tick.Equipment, process.RecipeId);
             if (validationError is not null || chamber is null || robot is null ||
                 !HasVerifiedCarrier(tool, view, material, process.Carrier) || material.FindWafer(scope.Wafer)?.Location != scope.Origin)
@@ -195,8 +244,16 @@ public sealed partial class EquipmentModule
                 return;
             }
 
-            var running = process with { Status = ProcessJobStatus.Running };
+            var batch = FindRecipe(chamber,process.RecipeId)?.Batch;
+            if (batch != null && (process.Material.Length > batch.Maximum ||
+                process.Material.Length < batch.Minimum && !batch.Partial))
+            {
+                Fail("Unsafe batch size");
+                return;
+            }
+            var running = process with { Status = ProcessJobStatus.Running, Batch = batch == null ? null : true };
             ledger = ledger with { ProcessJobs = ledger.ProcessJobs.Replace(process, running) };
+            process = running;
             active = active with { Chamber = chamber.Definition.Id, Robot = robot.Definition.Id };
             if (chamber.Setup != ChamberSetup.Ready || chamber.CurrentRecipe != process.RecipeId)
             {
@@ -211,7 +268,14 @@ public sealed partial class EquipmentModule
             return;
         }
 
-        var location = new WaferLocation(WaferLocationKind.ChamberSlot, tick.Equipment.Value, chamber.Definition.Id.Value, 1);
+        var location = new WaferLocation(WaferLocationKind.ChamberSlot, tick.Equipment.Value, chamber.Definition.Id.Value, process.Batch == true ? active.WaferIndex + 1 : 1);
+        var environment = tool.Environment;
+        if (environment is not null)
+        {
+            var vacuum = active.Phase is JobPhase.VacuumReady or JobPhase.Process or JobPhase.Return;
+            robot = tool.Robots.Single(r => r.Definition.Vacuum == vacuum);
+            active = active with { Robot = robot.Definition.Id };
+        }
         var effector = new WaferLocation(WaferLocationKind.RobotEndEffector, tick.Equipment.Value, robot.Definition.Id.Value, 1);
         if (tool.Definition.Modules.Any(m => m.StageDuration.HasValue) && active.Phase is not (JobPhase.Process or JobPhase.NextWafer))
         {
@@ -220,20 +284,47 @@ public sealed partial class EquipmentModule
             WaferLocation Slot(PositionModuleDefinition module, int index = 1) =>
                 new(module.Kind, tick.Equipment.Value, module.Id, index);
             var actual = material.FindWafer(scope.Wafer)?.Location;
+            var aligner = tool.Definition.Modules.SingleOrDefault(m => m.Kind == WaferLocationKind.AlignerSlot);
             var stage = active.Stage;
             if (stage is not null && (stage.IsPaused || stage.Due != view.Now)) return;
-            if (active.Phase is JobPhase.BufferIn or JobPhase.BufferOut or JobPhase.PumpDown or JobPhase.Vent)
+            if (active.Phase is JobPhase.BufferIn or JobPhase.BufferOut or JobPhase.PumpDown or JobPhase.Vent or JobPhase.Align)
             {
-                var module = active.Phase is JobPhase.BufferIn or JobPhase.BufferOut ? buffer : loadLock;
+                var module = active.Phase is JobPhase.BufferIn or JobPhase.BufferOut ? buffer :
+                    active.Phase == JobPhase.Align ? aligner! : loadLock;
                 if (actual is null || actual != Slot(module, actual.Slot) || !CanHandleLocation(tool, material, actual) ||
                     stage is not null && (stage.Location != actual || stage.Wafer != scope.Wafer))
                 {
                     Fail("Missing physical wafer at the internal stage.");
                     return;
                 }
+                var duration = module.StageDuration!.Value;
+                if (environment != null && StageEvidence(tool, material, active, scope,
+                    stage ?? new(scope.Wafer,actual,view.Now + duration,duration,duration,false), stage == null) is { } error)
+                {
+                    draft.Reject(error);
+                    return;
+                }
+                if (environment is not null && module == loadLock)
+                {
+                    var pump = active.Phase == JobPhase.PumpDown;
+                    var target = (pump, stage is null) switch
+                    {
+                        (true, true) => Pressure.Pumping, (true, false) => Pressure.Vacuum,
+                        (false, true) => Pressure.Venting, (false, false) => Pressure.Atmosphere
+                    };
+                    Publish(draft, LockEnvironment.Changed, tick.Equipment,
+                        environment with { Pressure = target, Version = checked(environment.Version + 1) });
+                    if (stage is not null)
+                    {
+                        var ready = active with { Phase = pump ? JobPhase.VacuumReady : JobPhase.AtmosphereReady,
+                            Stage = null, Version = checked(active.Version + 1) };
+                        ChangeJobs(view, draft, tick.Equipment, ledger with { Active = ready }, JobChangedFact);
+                        ScheduleJob(draft, tick.Equipment, ready, view.Now);
+                        return;
+                    }
+                }
                 if (stage is null)
                 {
-                    var duration = module.StageDuration!.Value;
                     var wait = active with { Version = checked(active.Version + 1), Operation = null,
                         Stage = new(scope.Wafer, actual, view.Now + duration, duration, duration, false) };
                     ChangeJobs(view, draft, tick.Equipment, ledger with { Active = wait }, JobChangedFact);
@@ -245,10 +336,11 @@ public sealed partial class EquipmentModule
             var (from, to, next) = active.Phase switch
             {
                 JobPhase.ChooseResources or JobPhase.Load => (scope.Origin, free, JobPhase.BufferIn),
-                JobPhase.BufferIn => (actual, Slot(loadLock), JobPhase.PumpDown),
-                JobPhase.PumpDown => (Slot(loadLock), location, JobPhase.Process),
+                JobPhase.BufferIn when aligner is not null => (actual, Slot(aligner), JobPhase.Align),
+                JobPhase.BufferIn or JobPhase.Align => (actual, Slot(loadLock), JobPhase.PumpDown),
+                JobPhase.PumpDown or JobPhase.VacuumReady => (Slot(loadLock), location, JobPhase.Process),
                 JobPhase.Return => (location, Slot(loadLock), JobPhase.Vent),
-                JobPhase.Vent => (Slot(loadLock), free, JobPhase.BufferOut),
+                JobPhase.Vent or JobPhase.AtmosphereReady => (Slot(loadLock), free, JobPhase.BufferOut),
                 JobPhase.BufferOut => (actual, scope.Origin, JobPhase.NextWafer),
                 _ => throw new InvalidOperationException("Invalid internal route.")
             };
@@ -260,7 +352,7 @@ public sealed partial class EquipmentModule
                 Fail("Internal transfer lacks a legal source, destination or resource.");
                 return;
             }
-            BeginTransfer(command, new(tick.Equipment, robot.Definition.Id, 1, scope.Wafer, from, to), view, draft);
+            BeginTransfer(command, new(tick.Equipment, robot.Definition.Id, 1, scope.Wafer, from, to), view, draft, active, scope);
             active = active with { Stage = null };
             Await(next);
             return;
@@ -286,7 +378,14 @@ public sealed partial class EquipmentModule
                     Fail("The assigned wafer and recipe are no longer ready.");
                     return;
                 }
-                Start(command, new StartProcessing(tick.Equipment, chamber.Definition.Id, process.RecipeId, [scope.Wafer]), view, draft);
+                if (process.Batch == true && active.WaferIndex+1 < process.Material.Length)
+                {
+                    MoveIndex(active.WaferIndex+1, JobPhase.Load);
+                    return;
+                }
+                if (process.Processed.IsEmpty && StartBlocked?.Invoke(view, control.Id) == true) return;
+                var members = process.Batch == true ? process.Material.Select(x => x.Wafer).ToImmutableArray() : [scope.Wafer];
+                Start(command, new StartProcessing(tick.Equipment, chamber.Definition.Id, process.RecipeId, members), view, draft, process.Snapshot);
                 Await(JobPhase.Return);
                 return;
             case JobPhase.Return:
@@ -305,8 +404,14 @@ public sealed partial class EquipmentModule
                     Fail("Wafer return or confirmed process completion is missing.");
                     return;
                 }
-                if (active.WaferIndex + 1 < process.Material.Length)
+                if (process.Batch == true && active.WaferIndex > 0)
                 {
+                    MoveIndex(active.WaferIndex-1, JobPhase.Return);
+                    return;
+                }
+                if (process.Batch != true && active.WaferIndex + 1 < process.Material.Length)
+                {
+                    if (BlockAfterReturn?.Invoke(command,view,draft)==true)return;
                     Next(active.ProcessIndex, active.WaferIndex + 1);
                     return;
                 }
@@ -324,6 +429,12 @@ public sealed partial class EquipmentModule
         void Await(JobPhase next) => ChangeJobs(view, draft, tick.Equipment,
             ledger with { Active = active with { Phase = next, Operation = command.CommandId, Version = checked(active.Version + 1) } },
             JobChangedFact, control);
+        void MoveIndex(int index, JobPhase phase)
+        {
+            var next = active with { WaferIndex=index, Phase=phase, Operation=null, Version=checked(active.Version+1) };
+            ChangeJobs(view,draft,tick.Equipment,ledger with { Active=next }, JobChangedFact,control);
+            ScheduleJob(draft,tick.Equipment,next,view.Now);
+        }
         void Next(int processIndex, int waferIndex)
         {
             var next = new JobExecution(control.Id, processIndex, waferIndex, JobPhase.ChooseResources, checked(active.Version + 1));
@@ -416,7 +527,7 @@ public sealed partial class EquipmentModule
         new(process.Id, process.Status, process.Carrier, process.RecipeId,
             [.. process.Material.Select(item => item.Wafer)], process.Processed)
         {
-            ProcessingRuns = process.ProcessingRuns,
+            ProcessingRuns = process.ProcessingRuns, Batch = process.Batch, Snapshot = process.Snapshot,
             Interrupted = process.Interrupted,
             CreatedBy = _productionMode ? process.CreatedBy : null
         };

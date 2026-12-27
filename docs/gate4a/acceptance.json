@@ -1,0 +1,385 @@
+{
+  "stage": "Gate 4A",
+  "status": "PASS WITH KNOWN LIMITATIONS",
+  "head": "9ed4ad3e6c45d7a6dba9604038e9186dca0efeb0",
+  "branch": "feat/fab-twin-engineering-studio-ui",
+  "manifest": "artifacts/gate4a/review-01/candidate-manifest.json",
+  "sourceHash": "9a7147fef9ab67a0f842e44a48056d0c4136bf47ef283c16f80a4ae5b749c9ae",
+  "fileCount": 290,
+  "backend": {
+    "build": "PASS",
+    "passed": 459,
+    "failed": 0,
+    "skipped": 0,
+    "trx": "artifacts/gate4a/review-01/gate4a.trx"
+  },
+  "frontend": {
+    "build": "PASS",
+    "passed": 30,
+    "failed": 0,
+    "skipped": 0,
+    "browser": "PASS",
+    "evidence": "artifacts/gate4a/review-01/browser.log"
+  },
+  "scenarios": {
+    "runs": [
+      {
+        "replayAudit": true,
+        "name": "scheduling_lab",
+        "audit": true,
+        "replayHash": "590bbd0745973f777e1ff59c975c0c197962b967dc3fb3d1887cc27ed3764026",
+        "stateHash": "590bbd0745973f777e1ff59c975c0c197962b967dc3fb3d1887cc27ed3764026",
+        "journal": "2DF4C1E1924B7BC1837C03B3173F5B1596A809E5AAE57192E09FC31DE98E8560",
+        "production": {
+          "admittedLotCount": 6,
+          "averageLotCycleMicroseconds": 584.6666666666666,
+          "averageOperationVisitCycleMicroseconds": 292.3333333333333,
+          "cancelledLotCount": 0,
+          "completedLotCount": 6,
+          "completedOperationVisitCount": 12,
+          "completedWaferCount": 6,
+          "failedLotCount": 0,
+          "heldLotCount": 0,
+          "lastLotCompletionMicroseconds": 702,
+          "linkedProcessingRunCount": 12,
+          "operationVisitCount": 12,
+          "releasedLotCount": 6,
+          "waferThroughputPerVirtualHour": 4320000,
+          "wip": 0
+        },
+        "commit": 1674
+      },
+      {
+        "replayAudit": true,
+        "name": "production_mix",
+        "audit": true,
+        "replayHash": "822ba7b04e0a3bf515d456a86d7bc0a9718ebd0a675441d9b0e41744e591ed94",
+        "stateHash": "822ba7b04e0a3bf515d456a86d7bc0a9718ebd0a675441d9b0e41744e591ed94",
+        "journal": "0FD076C85D1B777584A217A227EF2A7692A4F466F36D24F0CCA87879BC03215A",
+        "production": {
+          "admittedLotCount": 6,
+          "averageLotCycleMicroseconds": 942.8333333333334,
+          "averageOperationVisitCycleMicroseconds": 314.27777777777777,
+          "cancelledLotCount": 0,
+          "completedLotCount": 6,
+          "completedOperationVisitCount": 18,
+          "completedWaferCount": 13,
+          "failedLotCount": 0,
+          "heldLotCount": 0,
+          "lastLotCompletionMicroseconds": 1100,
+          "linkedProcessingRunCount": 18,
+          "operationVisitCount": 18,
+          "releasedLotCount": 6,
+          "waferThroughputPerVirtualHour": 9360000,
+          "wip": 0
+        },
+        "commit": 2699
+      }
+    ],
+    "six": {
+      "path": "artifacts/gate4a/six-8e7430a68a964425bbe01785ccfb7989",
+      "journal": "58de8a377ce3ee0cd099f0f92fbfaa5513d73dd1c2e67c144ef52fd48cf43e50",
+      "stateHash": "319a3c87c1c317c23faf0d26e8febfc8d0c3b164a7848a2e33dfca3ef36d3bce",
+      "invariants": true,
+      "commit": 30874,
+      "production": {
+        "admittedLotCount": 6,
+        "averageLotCycleMicroseconds": 3968.6666666666665,
+        "averageOperationVisitCycleMicroseconds": 330.72222222222223,
+        "cancelledLotCount": 0,
+        "completedLotCount": 6,
+        "completedOperationVisitCount": 72,
+        "completedWaferCount": 150,
+        "failedLotCount": 0,
+        "heldLotCount": 0,
+        "lastLotCompletionMicroseconds": 4685,
+        "linkedProcessingRunCount": 1800,
+        "operationVisitCount": 72,
+        "releasedLotCount": 6,
+        "waferThroughputPerVirtualHour": 33750000,
+        "wip": 0
+      }
+    },
+    "mixBrowser": {
+      "id": "a5ca2cde351c4d399548fad7649eca1a",
+      "kpi": {
+        "completed": 6,
+        "completedWafers": 13,
+        "makespan": 999,
+        "cycle": 672,
+        "queue": 117.05555555555556,
+        "setups": 4,
+        "setupTime": 96,
+        "violations": 0,
+        "utilization": 26.576576576576578,
+        "setupRatio": 4.804804804804805,
+        "throughput": 6.006006006006006,
+        "wip": 0,
+        "waferWip": 0,
+        "held": 0,
+        "released": 6,
+        "total": 6
+      },
+      "policy": "SPT"
+    }
+  },
+  "dispatchPolicies": {
+    "FIFO": "lot-a",
+    "PRIORITY": "lot-c",
+    "SPT": "lot-b",
+    "EDD": "lot-d",
+    "FAB_BALANCED": "lot-c"
+  },
+  "manufacturingInvariants": {
+    "replay": "PASS",
+    "checkpoint": "PASS",
+    "batchFault": "PASS",
+    "deadline": "PASS",
+    "custody": "PASS"
+  },
+  "comparison": {
+    "id": "8a87dcece4ad4612880716382daa2a95",
+    "runs": [
+      {
+        "id": "2a44e4c1c17f4cdd988fa0605fcd02ff",
+        "comparisonKey": "14a301dcfbc6e0dcecf7787622201d450e59fdb1e67c4486715d070b3b607557",
+        "hash": "590bbd0745973f777e1ff59c975c0c197962b967dc3fb3d1887cc27ed3764026",
+        "policy": "FIFO",
+        "kpi": {
+          "completed": 6,
+          "completedWafers": 6,
+          "makespan": 702,
+          "cycle": 584.6666666666666,
+          "queue": 177.41666666666666,
+          "setups": 8,
+          "setupTime": 192,
+          "violations": 6,
+          "utilization": 25.213675213675213,
+          "setupRatio": 13.675213675213675,
+          "throughput": 8.547008547008547,
+          "wip": 0,
+          "waferWip": 0,
+          "held": 0,
+          "released": 6,
+          "total": 6
+        },
+        "order": [
+          "lot-a",
+          "lot-b",
+          "lot-c",
+          "lot-d",
+          "lot-e",
+          "lot-f",
+          "lot-b",
+          "lot-a",
+          "lot-c",
+          "lot-d",
+          "lot-e",
+          "lot-f"
+        ],
+        "windows": [
+          {
+            "action": "Warn",
+            "from": "clean",
+            "maxUs": 180,
+            "to": "film",
+            "warningPercent": 60,
+            "elapsed": 309,
+            "left": -129,
+            "status": "Violated",
+            "lot": "lot-b",
+            "visit": "visit/5/lot-b/1/1/1"
+          },
+          {
+            "action": "Warn",
+            "from": "clean",
+            "maxUs": 180,
+            "to": "film",
+            "warningPercent": 60,
+            "elapsed": 260,
+            "left": -80,
+            "status": "Violated",
+            "lot": "lot-a",
+            "visit": "visit/5/lot-a/1/1/1"
+          },
+          {
+            "action": "Warn",
+            "from": "clean",
+            "maxUs": 180,
+            "to": "film",
+            "warningPercent": 60,
+            "elapsed": 287,
+            "left": -107,
+            "status": "Violated",
+            "lot": "lot-c",
+            "visit": "visit/5/lot-c/1/1/1"
+          },
+          {
+            "action": "Warn",
+            "from": "clean",
+            "maxUs": 180,
+            "to": "film",
+            "warningPercent": 60,
+            "elapsed": 281,
+            "left": -101,
+            "status": "Violated",
+            "lot": "lot-d",
+            "visit": "visit/5/lot-d/1/1/1"
+          },
+          {
+            "action": "Warn",
+            "from": "clean",
+            "maxUs": 180,
+            "to": "film",
+            "warningPercent": 60,
+            "elapsed": 287,
+            "left": -107,
+            "status": "Violated",
+            "lot": "lot-e",
+            "visit": "visit/5/lot-e/1/1/1"
+          },
+          {
+            "action": "Warn",
+            "from": "clean",
+            "maxUs": 180,
+            "to": "film",
+            "warningPercent": 60,
+            "elapsed": 281,
+            "left": -101,
+            "status": "Violated",
+            "lot": "lot-f",
+            "visit": "visit/5/lot-f/1/1/1"
+          }
+        ]
+      },
+      {
+        "id": "c307eda3b40247bbb42cc4a3db73f244",
+        "comparisonKey": "14a301dcfbc6e0dcecf7787622201d450e59fdb1e67c4486715d070b3b607557",
+        "hash": "3597175e68175144f6144e114a78f97d064ef5dcc9b4c24361185136c862ba86",
+        "policy": "FAB_BALANCED",
+        "kpi": {
+          "completed": 6,
+          "completedWafers": 6,
+          "makespan": 677,
+          "cycle": 427.3333333333333,
+          "queue": 110,
+          "setups": 2,
+          "setupTime": 48,
+          "violations": 0,
+          "utilization": 26.144756277695716,
+          "setupRatio": 3.5450516986706058,
+          "throughput": 8.862629246676514,
+          "wip": 0,
+          "waferWip": 0,
+          "held": 0,
+          "released": 6,
+          "total": 6
+        },
+        "order": [
+          "lot-c",
+          "lot-f",
+          "lot-c",
+          "lot-f",
+          "lot-b",
+          "lot-e",
+          "lot-b",
+          "lot-e",
+          "lot-d",
+          "lot-a",
+          "lot-d",
+          "lot-a"
+        ],
+        "windows": [
+          {
+            "action": "Warn",
+            "from": "clean",
+            "maxUs": 180,
+            "to": "film",
+            "warningPercent": 60,
+            "elapsed": 37,
+            "left": 143,
+            "status": "Satisfied",
+            "lot": "lot-c",
+            "visit": "visit/5/lot-c/1/1/1"
+          },
+          {
+            "action": "Warn",
+            "from": "clean",
+            "maxUs": 180,
+            "to": "film",
+            "warningPercent": 60,
+            "elapsed": 47,
+            "left": 133,
+            "status": "Satisfied",
+            "lot": "lot-f",
+            "visit": "visit/5/lot-f/1/1/1"
+          },
+          {
+            "action": "Warn",
+            "from": "clean",
+            "maxUs": 180,
+            "to": "film",
+            "warningPercent": 60,
+            "elapsed": 48,
+            "left": 132,
+            "status": "Satisfied",
+            "lot": "lot-b",
+            "visit": "visit/5/lot-b/1/1/1"
+          },
+          {
+            "action": "Warn",
+            "from": "clean",
+            "maxUs": 180,
+            "to": "film",
+            "warningPercent": 60,
+            "elapsed": 37,
+            "left": 143,
+            "status": "Satisfied",
+            "lot": "lot-e",
+            "visit": "visit/5/lot-e/1/1/1"
+          },
+          {
+            "action": "Warn",
+            "from": "clean",
+            "maxUs": 180,
+            "to": "film",
+            "warningPercent": 60,
+            "elapsed": 45,
+            "left": 135,
+            "status": "Satisfied",
+            "lot": "lot-d",
+            "visit": "visit/5/lot-d/1/1/1"
+          },
+          {
+            "action": "Warn",
+            "from": "clean",
+            "maxUs": 180,
+            "to": "film",
+            "warningPercent": 60,
+            "elapsed": 37,
+            "left": 143,
+            "status": "Satisfied",
+            "lot": "lot-a",
+            "visit": "visit/5/lot-a/1/1/1"
+          }
+        ]
+      }
+    ]
+  },
+  "remainingIssues": [
+    "One carrier per batch",
+    "CQT Hold requires disposition",
+    "RC02-013"
+  ],
+  "review": {
+    "baseHash": "6d4ccfd529c29c1bfab5c2b57cbe41b30483f7f70910c651bd968d2a98c2227e",
+    "changed": [
+      "frontend/scripts/scheduling.mjs",
+      "frontend/src/live/Scheduling.tsx",
+      "frontend/src/live/language.tsx"
+    ],
+    "scope": "Compare input notice and candidate demand labels in zh-CN, ja, en. No model changes.",
+    "evidence": "artifacts/gate4a/review-01/",
+    "carriedForward": "CLI replay and six-lot baseline"
+  }
+}

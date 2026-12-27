@@ -20,7 +20,8 @@ public enum WaferLocationKind
     ChamberSlot,
     TransferModuleSlot,
     MetrologyStage,
-    Quarantine
+    Quarantine,
+    AlignerSlot
 }
 
 public enum CarrierLocationKind

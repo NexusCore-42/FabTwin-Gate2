@@ -9,6 +9,10 @@ import {project,type Frame,type Meta,type Scenario,type Projection} from "./proj
 import {request,useSession} from "./useSession"
 import {Inspector, MonitorPanel, Modal, type Sheet, type Work} from "./Operations"
 import "./live.css"
+import {ProcessPanel} from "./ProcessPanel"
+import {ProtocolPanel} from "./ProtocolPanel"
+import {RecipePanel} from "./RecipePanel"
+import {Scheduling,Policy} from "./Scheduling"
 
 const View = lazy(()=>import("../visualization/FabViewport"))
 const Interior = lazy(()=>import("./ToolInterior"))
@@ -27,9 +31,13 @@ export default function LiveStudio(){
 }
 function Lobby(){
   const t=useText()
+  const [mode,setMode]=useState("MonitorOnly")
+  const [revision,setRevision]=useState<number>()
+  const [policy,setPolicy]=useState("FIFO")
   const [scenarios,setScenarios]=useState<Scenario[]>([])
   const [runs,setRuns]=useState<Meta[]>([])
   const [selected,setSelected]=useState("")
+  const process=selected==="process"||selected==="fdc"
   const [error,setError]=useState("")
   const [busy,setBusy]=useState(false)
   const [reload,setReload]=useState(0)
@@ -44,7 +52,7 @@ function Lobby(){
   async function create(){
     if(!selected||busy) return
     setBusy(true)
-    try{const frame=await request<Frame>("sessions",{scenarioId:selected});location.hash=frame.id}
+    try{const frame=await request<Frame>("sessions",{scenarioId:selected,mode:process?mode:undefined,recipeRevision:choice?.recipes?revision:undefined,policy:["lab","mix"].includes(selected)?policy:undefined});location.hash=frame.id}
     catch(e){setError(String(e))}finally{setBusy(false)}
   }
   const choice=scenarios.find(s=>s.id===selected)
@@ -61,6 +69,16 @@ function Lobby(){
             <select id="scenario" value={selected} onChange={e=>setSelected(e.target.value)}>
               {scenarios.map(s=><option value={s.id} key={s.id}>{t(s.name)}</option>)}
             </select>
+            {process&&<select aria-label="R2R" id="control-mode" value={mode} onChange={e=>setMode(e.target.value)}>
+              {["Off","MonitorOnly","Auto"].map(m=><option key={m} value={m}>R2R · {t(m)}</option>)}
+            </select>}
+            {choice?.recipes&&<select id="recipe-version" aria-label={t("Recipes")} value={revision??choice.recipes.selectedRevision}
+              onChange={e=>setRevision(Number(e.target.value))}>
+              {choice.recipes.releases.map(({body,approved})=><option key={body.revision} value={body.revision}>
+                v{body.revision} · {body.durationUs} µs · {t(approved?"Approved":"Unapproved")}
+              </option>)}
+            </select>}
+            {["lab","mix"].includes(selected)&&<Policy id="policy" value={policy} onChange={setPolicy}/>}
             <button className="blue" disabled={busy||!selected} data-action="create-session" onClick={()=>void create()}>
               {t(busy?"Initializing…":"Create session")} <ArrowRight/></button>
           </div>
@@ -126,6 +144,8 @@ function Workspace({id}:{id:string}){
   const t=useText()
   const session=useSession(id)
   const {live,frame,connection,notice,setNotice,cursor,setCursor,send,writable,loading}=session
+  const [scheduling,setScheduling]=useState(false)
+  const [processPanel,setProcessPanel]=useState(false)
   const [panel,setPanel]=useState("events")
   const [show,setShow]=useState(false)
   const [renderScene,setRenderScene]=useState(true)
@@ -158,7 +178,7 @@ function Workspace({id}:{id:string}){
     const target=model.equipment.find(e=>[key,parent].includes(e.definition.id.value))
     if(interior&&target)setInterior(target.definition.id.value)
   }
-  const inspect=(sequence:number|undefined)=>{setSheet(undefined);setPlay(false);setNotice("");setCursor(sequence)}
+  const inspect=(sequence:number|undefined)=>{if(["protocol","fdc","process"].includes(live.scenarioId))setScheduling(false);setSheet(undefined);setPlay(false);setNotice("");setCursor(sequence)}
   const activeLot=model.lots.find(l=>l.status==="InProduction")??model.lots[0]
   const auto=activeLot?.definition.carrier.value??model.vehicles[0]?.id
   const selection=(show&&!selected?auto:selected)??model.lots[0]?.definition.id??model.equipment[0]?.definition.id.value
@@ -178,6 +198,11 @@ function Workspace({id}:{id:string}){
     data-mode={mode} data-commit={frame.commitSequence} data-time={frame.virtualTime}>
     <header><Brand/><a href="/live"><ArrowLeft/> {t("Sessions")}</a><span className="ls-session" title={id}>{live.scenarioId} · {id.slice(0,8)}</span>
       <span className="ls-grow"/><strong className="ls-state" data-tone={mode}><i/>{t(mode)}</strong>
+      {["process","fdc"].includes(live.scenarioId)&&<>
+        <button className="blue" data-action="process" onClick={()=>{setScheduling(false);setProcessPanel(!processPanel)}}>{processPanel?"3D":t("Process Control")}</button>
+        {!history&&!archivedRun&&<button data-action="protocol" onClick={()=>{setProcessPanel(false);setScheduling(!scheduling)}}>{scheduling?"3D":t("Communication")}</button>}
+      </>}
+      {["lab","mix","rms","protocol"].includes(live.scenarioId)&&<button data-action="schedule" className="blue" onClick={()=>setScheduling(!scheduling)}>{scheduling?"3D":t(live.scenarioId==="protocol"?"Communication":live.scenarioId==="rms"?"Recipes":"Scheduling")}</button>}
       <button data-action="showcase" aria-pressed={show} onClick={()=>{setSelected(undefined);setShow(!show)}}><Monitor/>{t(show?"Engineering":"Showcase")}</button>
       <Preferences/>
     </header>
@@ -211,8 +236,11 @@ function Workspace({id}:{id:string}){
         <button data-action="inject" className="amber" disabled={!controlled} onClick={()=>setSheet("fault")}><FlaskConical/> {t("Inject fault")}</button>
       </>}
     </nav>
-    {(notice||frame.error)&&!sheet&&<div className="ls-notice" role="status">{notice||frame.error}<button onClick={()=>setNotice("")}><X/></button></div>}
-    <div className="ls-grid">
+    {(notice||frame.error)&&!sheet&&<div className="ls-notice" role="status">{notice||frame.error}
+      {(notice||frame.error)?.includes("Engineering review required")&&
+        <strong> · {t((notice||frame.error)?.includes("STAGE_")||(notice||frame.error)?.includes("TIME_")
+          ?"Check the stage, pressure and remaining time":"Check custody and reservation")}</strong>}<button onClick={()=>setNotice("")}><X/></button></div>}
+    {processPanel?<ProcessPanel {...work} enabled={controlled&&!history&&!archivedRun} readOnly={history||archivedRun}/>:scheduling&&["protocol","process","fdc"].includes(live.scenarioId)?history||archivedRun?<button onClick={()=>{setScheduling(false)}}>3D · #{shown}</button>:<ProtocolPanel {...work} enabled={controlled&&!running}/>:scheduling&&live.scenarioId==="rms"?<RecipePanel {...work} enabled={controlled&&!history&&!running&&!archivedRun}/>:scheduling?<Scheduling frame={frame} locate={tool=>{select(tool);setScheduling(false)}}/>:<div className="ls-grid">
       {!show&&<aside className="ls-tree">
         <h2><ListTree/> {t("Object tree")} <em>{model.objects.length}</em></h2>
         <label><Search/><input aria-label={t("Find object")} value={search} placeholder={t("Find object")} onChange={e=>setSearch(e.target.value)}/></label>
@@ -239,7 +267,7 @@ function Workspace({id}:{id:string}){
       </section>
       {!show&&<><aside className="ls-details"><Inspector {...work}/></aside>
       <MonitorPanel {...work} panel={panel}/></>}
-    </div>
+    </div>}
     <footer><span><Zap/> {t(connection)}</span>
       <span>{t("Unreleased")} <b>{model.lots.filter(l=>l.status==="Created").length}</b></span>
       {frame.production&&<span data-production-summary>{t("Advancing")} {frame.production.progressCapable} · {t("Resource wait")} {frame.production.waiting} · {t("Disposition count")} {frame.production.awaitingDisposition}</span>}

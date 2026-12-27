@@ -77,7 +77,8 @@ public sealed partial record Gate2ScenarioConfiguration(
         EnsureUnique(equipment.SelectMany(item => item.LoadPorts.Select(port => port.Id.Value)), "load port");
         var recipes = ReadSection(sections, "recipes").Select(row =>
         {
-            CheckFields(row, "id");
+            if (layout == Layout.Production) CheckFields(row,"id","releases");
+            else CheckFields(row, "id");
             return Text(row, "id");
         }).ToImmutableArray();
         EnsureUnique(recipes, "recipe catalog entry");

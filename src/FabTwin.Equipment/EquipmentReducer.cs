@@ -7,6 +7,26 @@ namespace FabTwin.Equipment;
 
 public sealed class EquipmentReducer : IStateReducer
 {
+    private static void VerifyRecipes(Fact fact, SimulationState state, EquipmentId id, RecipeState rms)
+    {
+        var prior=state.Get(EquipmentJobs.Key(id)) is { } value ? CanonicalJson.Deserialize<EquipmentJobs>(value) : EquipmentJobs.Empty;
+        var next=CanonicalJson.Deserialize<EquipmentJobs>(fact.Payload);
+        foreach(var pj in next.ProcessJobs)
+        {
+            var old=prior.ProcessJobs.SingleOrDefault(p=>p.Id==pj.Id);
+            var release=rms.Find(pj.RecipeId);
+            var cj=next.ControlJobs.SingleOrDefault(c=>c.Id==pj.ControlId);
+            if (release==null || pj.RequestedDigest!=release.Digest || old!=null && old.RequestedDigest!=pj.RequestedDigest ||
+                old?.Snapshot!=null && old.Snapshot!=pj.Snapshot ||
+                cj?.Status is ControlJobStatus.Running or ControlJobStatus.Completed && pj.Snapshot==null)
+                throw new InvalidDataException("Missing or changed RMS binding");
+            if (pj.Snapshot is { } s && (s.ProcessJobId!=pj.Id || s.ControlJobId!=pj.ControlId ||
+                s.Body!=release.Body || s.Digest!=release.Digest || s.Body.Equipment!=id.Value ||
+                old?.Snapshot==null && (s.BoundAt!=fact.OccurredAt || !rms.Available(release) || cj?.Status!=ControlJobStatus.Running)))
+                throw new InvalidDataException("Invalid recipe snapshot");
+        }
+    }
+
     public SimulationState Apply(Fact fact, SimulationState state)
     {
         if (fact.Module != "equipment")
@@ -27,6 +47,13 @@ public sealed class EquipmentReducer : IStateReducer
         var equipment = state.Get(key) is { } value ? CanonicalJson.Deserialize<EquipmentState>(value) :
             throw new InvalidDataException($"Unknown equipment '{id.Value}'.");
 
+        if (fact.Type == LockEnvironment.Changed)
+        {
+            var next = CanonicalJson.Deserialize<LockEnvironment>(fact.Payload);
+            if (equipment.Environment?.ValidSuccessor(next, equipment) != true)
+                throw new InvalidDataException("Invalid pressure, door or transfer permit transition.");
+            return state.Set(key, Encode(equipment with { Environment = next }));
+        }
         if (fact.Type == EquipmentModule.FaultRecorded)
         {
             var item = CanonicalJson.Deserialize<FaultInstance>(fact.Payload);
@@ -52,7 +79,11 @@ public sealed class EquipmentReducer : IStateReducer
             return state.Set(historyKey, CanonicalJson.Deserialize<JsonElement>(CanonicalJson.Serialize(history.Add(observation))));
         }
         if (fact.Type is EquipmentModule.JobCreatedFact or EquipmentModule.JobChangedFact)
+        {
+            if (state.Get(RecipeState.Key) is { } rms)
+                VerifyRecipes(fact,state,id,CanonicalJson.Deserialize<RecipeState>(rms));
             return state.Set(EquipmentJobs.Key(id), fact.Payload);
+        }
         if (fact.Type is EquipmentModule.BatchUpdatedFact or EquipmentModule.SamplingUpdatedFact or
             EquipmentModule.MeasurementRecordedFact or EquipmentModule.UsageChangedFact)
             return ApplyBehavior(state, id, fact);

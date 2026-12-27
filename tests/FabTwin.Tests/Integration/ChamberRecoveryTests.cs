@@ -14,12 +14,12 @@ using Xunit;
 
 namespace FabTwin.Tests.Integration;
 
-public sealed class ChamberRecoveryTests
+public sealed partial class ChamberRecoveryTests
 {
     private static Gate3bScenarioConfiguration Interior => Gate3bScenarioConfiguration.Load(
         Path.Combine(IntegrationFixture.RepositoryRoot, "scenarios", "acceptance", "gate3d_internal_transfer.yaml"));
 
-    private sealed class EvidenceView(SimulationCheckpoint snapshot, MaterialState material) : IReadView
+    internal sealed class EvidenceView(SimulationCheckpoint snapshot, MaterialState material) : IReadView
     {
         public SimTime Now => snapshot.Now;
         public long StateVersion => snapshot.StateVersion;
@@ -27,7 +27,7 @@ public sealed class ChamberRecoveryTests
             ? JsonSerializer.Deserialize<JsonElement>(CanonicalJson.Serialize(material)) : snapshot.State.Get(key);
     }
 
-    private sealed class RecoveryProposal : ITransitionDraft
+    internal sealed class RecoveryProposal : ITransitionDraft
     {
         public List<FactDraft> Facts { get; } = [];
         public List<CommandEnvelope> Scheduled { get; } = [];

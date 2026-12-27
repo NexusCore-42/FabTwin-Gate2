@@ -1,5 +1,17 @@
 # FabTwin 项目交接给下一位 AI
 
+> **当前进度 · Gate 5B 开发验收完成，待用户验收。** 请先看 [工艺控制](gate5b/00_SUMMARY.md) 和 [候选证据](gate5b/acceptance.json)。源码清单含未提交和未跟踪文件，保留工作树。以下均为历史交接。
+
+> **当前进度 · Gate 4B 待独立复审。** Gate 4A 两轮复审通过。参见 [配方实验室与验收](gate4b/README.md) 和 [工作树身份及回放证据](gate4b/acceptance.json)。保留未提交工作树，等待两轮有界复核，不启动 Gate 5A。
+
+## 历史交接记录
+
+> **当前进度 · Gate 4A 候选待独立审查。** 用户已授权优先做生产调度，3D.3 暂缓。先看 [Gate 4A 摘要](gate4a/00_SUMMARY.md)、[用户指南](gate4a/02_USER_GUIDE.md) 与 [验收](gate4a/03_ACCEPTANCE.md)。入口为 Live Studio 的 lab、mix。核心在 Cim/Rtd/Scheduling、Mes/QueueTimers、Cli/QueueProjection、EquipmentJobs 与 frontend/src/live/Scheduling。下一步独立复核工作树和原始证据，先关注批次保管、CQT 截止边界、同输入比较。未授权启动下一阶段，以下为历史记录。
+
+> **最新 · Gate 3D.2-R RC01** 工作树验收通过，保留 P2 RC02-013。后端 448/448，前端 28/28，五个独立反例全部关闭。先读 [摘要](gate3d2-r/00_EXECUTIVE_SUMMARY.md)、[复验指南](gate3d2-r/16_INDEPENDENT_VERIFICATION.md) 和 [并发拆分建议](gate3d2-r/15_NEXT_GATE_READINESS.md)。当前为单活动串行模型，尚未启动 3D.3。下方是历史记录。
+
+> **更新 · Gate 3D.2** 已在 9ed4ad3 基线上实现双臂串行真空集群。先阅读 [最新验收记录](gate3d2/ACCEPTANCE.md) 和 [物理约束](gate3d2/CONSTRAINTS.md)。当前后端 374 项、前端 28 项通过，等待独立复核。下文为此前 RC02 交接基线，原 TODO 第 2 项的首版已实现，不要重复启动。RC02-013 仍开放。
+
 > 从这里开始。当前代码基准为 `42b50853794f6a63ea2072fc40f8bc3dc098a466`，分支 `feat/fab-twin-engineering-studio-ui`。这是本交接文档之前的本地实现提交。先核对本地 Git，远端未必包含这些修改。
 >
 > **Gate 3D-R.1 RC02 为 PARTIAL PASS，Gate 3D.2 为 CONDITIONAL GO。** 制造与回放的关键证据通过。大日志历史性能有波动。尚未开始 Gate 3D.2，等待项目负责人确认范围。

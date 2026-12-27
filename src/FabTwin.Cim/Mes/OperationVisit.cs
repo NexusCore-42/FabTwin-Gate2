@@ -77,6 +77,7 @@ public sealed partial class MesModule
         var visit = new OperationVisit(VisitIdentity(lot.Definition, request.Index, 1), lot.Definition.Id, route.Revision,
             definition.Id, request.Index, 1, view.Now, VisitState.Ready, 1);
         Publish(draft, VisitCreatedFact, visit.Id, visit);
+        ArmTimers(state, lot, visit, definition, draft);
     }
 
     private static MesState ApplyVisit(Fact fact, MesState state)

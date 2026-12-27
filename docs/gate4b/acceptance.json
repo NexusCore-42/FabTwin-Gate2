@@ -1,0 +1,112 @@
+{
+  "head": "9ed4ad3e6c45d7a6dba9604038e9186dca0efeb0",
+  "branch": "feat/fab-twin-engineering-studio-ui",
+  "fileCount": 299,
+  "sourceHash": "145afa857f9238bf20a64bbd7aa2689201485d55c36364a3ea661a248fa9ca26",
+  "baseline": "9a7147fef9ab67a0f842e44a48056d0c4136bf47ef283c16f80a4ae5b749c9ae",
+  "delta": [
+    ".gitignore",
+    "FabTwin.sln",
+    "frontend/scripts/recipes.mjs",
+    "frontend/src/live/LiveStudio.tsx",
+    "frontend/src/live/RecipePanel.tsx",
+    "frontend/src/live/language.tsx",
+    "frontend/src/live/project.ts",
+    "frontend/src/live/recipes.css",
+    "scenarios/acceptance/gate4b_recipe.yaml",
+    "src/FabTwin.Cli/Configuration/Gate2ScenarioConfiguration.cs",
+    "src/FabTwin.Cli/Configuration/Gate3bScenarioConfiguration.cs",
+    "src/FabTwin.Cli/FabTwin.Cli.csproj",
+    "src/FabTwin.Cli/Gate2ScenarioRunner.Production.cs",
+    "src/FabTwin.Cli/Gate2ScenarioRunner.cs",
+    "src/FabTwin.Cli/Gate3bAudit.cs",
+    "src/FabTwin.Cli/LiveOperations.cs",
+    "src/FabTwin.Cli/RecipeGateway.cs",
+    "src/FabTwin.Contracts/Gate2/Jobs.cs",
+    "src/FabTwin.Contracts/Gate2/Recipe.cs",
+    "src/FabTwin.Equipment/EquipmentJobs.cs",
+    "src/FabTwin.Equipment/EquipmentModels.cs",
+    "src/FabTwin.Equipment/EquipmentModule.cs",
+    "src/FabTwin.Equipment/EquipmentReducer.cs",
+    "src/FabTwin.ProcessControl/FabTwin.ProcessControl.csproj",
+    "src/FabTwin.ProcessControl/RecipeModule.cs",
+    "src/FabTwin.Server/LiveSession.cs",
+    "src/FabTwin.Server/Program.cs",
+    "tests/FabTwin.Tests/Architecture/ProjectGraphTests.cs",
+    "tests/FabTwin.Tests/Integration/RecipeTests.cs"
+  ],
+  "backend": {
+    "passed": 471,
+    "failed": 0,
+    "skipped": 0
+  },
+  "frontend": {
+    "passed": 30,
+    "failed": 0,
+    "skipped": 0
+  },
+  "cases": [
+    {
+      "version": 1,
+      "classification": "completed",
+      "lot": "Completed",
+      "commits": 161,
+      "invariants": true,
+      "processUs": 20,
+      "durations": [
+        10,
+        10
+      ],
+      "stateHash": "506536b0a2f2306116d24eda4283b898e2d972d558462ba15c6c6ce8b7517cf8",
+      "journalHash": "70d52d4c4d04193c4a3a7f2cdb0c97a36666a5273ecf8d6cf8591fdcf59626b6",
+      "checkpointHash": "7c19aa4f88171ed1b50d72592c8eebd9a9947d03b554a4212431eb33bae2ea22",
+      "replayed": true,
+      "repeatIdentical": true
+    },
+    {
+      "version": 2,
+      "classification": "completed",
+      "lot": "Completed",
+      "commits": 161,
+      "invariants": true,
+      "processUs": 70,
+      "durations": [
+        35,
+        35
+      ],
+      "stateHash": "627a5ad9932b0ffcb0165bf7326de4472d6ebd2280593dae148a6cda8aee3074",
+      "journalHash": "b080576144520a8e0b14b04efbad86d91c8a35f749f379f7f00d742d27ed5f2c",
+      "checkpointHash": "4831fbee87669ebb1d0798f7e9d43b8fba4b72cb91c3cbac5d14a9ea545ab211",
+      "replayed": true,
+      "repeatIdentical": true
+    },
+    {
+      "version": 3,
+      "classification": "awaitingDisposition",
+      "lot": "Held",
+      "commits": 76,
+      "invariants": true,
+      "processUs": 0,
+      "durations": [],
+      "stateHash": "49e04e251bb664ca098b8f92f09b6facb8144bf2e6bf5a5ea85f4c43696cf49b",
+      "journalHash": "074b42e253134a65e286bf2d5e2b569c839266d2080ebb159a3f121a830c52a5",
+      "checkpointHash": "717559e32179abce85b408b213ca70938f8abb09c3ea3a7ad53cae0cf7bdc7ea",
+      "replayed": true,
+      "repeatIdentical": true
+    }
+  ],
+  "browser": [
+    {
+      "version": 2,
+      "commit": 164,
+      "business": "Completed",
+      "stateHash": "6bc0b5a4d59fa7c16e5d43c32825839a4fe4eb447c1cf9d2a95f7a3d1f217505"
+    },
+    {
+      "version": 3,
+      "commit": 75,
+      "business": "AwaitingDisposition",
+      "stateHash": "49e04e251bb664ca098b8f92f09b6facb8144bf2e6bf5a5ea85f4c43696cf49b"
+    }
+  ]
+}

@@ -50,7 +50,7 @@ internal sealed class Evidence
 }
 
 // One writer per session. Wall time limits eligibility only; it never enters a domain command.
-internal sealed class LiveSession : IDisposable
+internal sealed partial class LiveSession : IDisposable
 {
     private readonly object gate = new();
     private readonly IProductionSession? session;
@@ -74,6 +74,10 @@ internal sealed class LiveSession : IDisposable
     private DateTimeOffset progress = DateTimeOffset.UtcNow;
     public string Id { get; }
     public string ScenarioId { get; }
+    private readonly string? comparisonKey;
+    public string? ControlMode => config.ProcessControl?.Mode;
+    public int? RecipeRevision => config.Rms?.SelectedRevision;
+    public string? DispatchPolicy => config.Mes.Scheduling?.Policy;
     public string Journal => Path.Combine(dir, "events.jsonl");
     private long Time => clock.Now.Microseconds;
     private int Units => realTime ? 1_000_000 : 10;
@@ -81,11 +85,16 @@ internal sealed class LiveSession : IDisposable
     public LiveSession(string directory, string scenarioId, Gate3bScenarioConfiguration scenario,
         string? restore = null, long? archiveSequence = null, string? dormant = null)
     {
+        if(scenarioId is "protocol" or "process" or "fdc") endpoint=new(this,gate);
         dir = directory;
         Id = Path.GetFileName(dir);
         ScenarioId = scenarioId;
         config = scenario;
         scenarioHash = CanonicalJson.Hash(config);
+        if (config.Mes.Scheduling is { } policy)
+            comparisonKey = CanonicalJson.Hash(config with { Mes=config.Mes with { Scheduling=policy with { Policy="FIFO" } } });
+        if (config.ProcessControl is {} process)
+            comparisonKey=CanonicalJson.Hash(config with { ProcessControl=process with { Mode="Off" } });
         horizon = until = scenario.Logistics.Scenario.UntilMicroseconds;
         Directory.CreateDirectory(dir);
         created = Directory.GetCreationTimeUtc(dir);
@@ -147,6 +156,7 @@ internal sealed class LiveSession : IDisposable
                 if (!Nullable.Equals(previous.Get(entry.Key), entry.Value)) changed[entry.Key] = revision;
         if (!evidence.Audit.Passed)
             throw new InvalidDataException("Invariant violation at commit " + clock.CommitSequence);
+        if (endpoint != null) endpoint.Observe(record,previous);
         if (!oneCommit && record.Kind == CommitKind.Dispatch)
             return Advance(through, true);
         return record;
@@ -159,7 +169,7 @@ internal sealed class LiveSession : IDisposable
     {
         ["id"] = Id, ["runId"] = Id, ["scenarioId"] = ScenarioId, ["scenarioRevision"] = scenarioHash,
         ["seed"] = config.Logistics.Scenario.Seed, ["modelVersion"] = "gate3b-production-v1",
-        ["policyVersion"] = config.Logistics.Fleet.Routing.ToString(), ["created"] = created,
+        ["comparisonKey"] = comparisonKey, ["dispatchPolicy"] = DispatchPolicy, ["policyVersion"] = config.Logistics.Fleet.Routing.ToString(), ["created"] = created,
         ["lastProgress"] = past ? null : progress, ["virtualTime"] = c.Now.Microseconds,
         ["commitSequence"] = c.CommitSequence, ["stateVersion"] = c.StateVersion, ["revision"] = past ? -1 : revision,
         ["pendingCount"] = c.Pending.Length, ["status"] = past ? "Historical" : status,
@@ -307,6 +317,14 @@ internal sealed class LiveSession : IDisposable
                 if (elapsed > .01) actualSpeed = (Time - startTime) / elapsed / Units;
                 if (record != null)
                 {
+                    if (ScenarioId=="protocol" && record.Facts.Any(f=>f.Type==EquipmentFacts.ProcessingStarted) ||
+                        ScenarioId=="fdc" && record.Facts.Any(f=>f.Type=="ProcessQualityEvaluated" &&
+                            f.Payload.GetProperty("run").GetProperty("number").GetInt32()==1) ||
+                        config.ProcessControl!=null && record.Facts.Any(f=>f.Type==MesModule.HeldFact))
+                    {
+                        status="Paused";
+                        business=Classify(clock,false);
+                    }
                     var fleetStop = record.Facts.Any(f => f.Type == "FleetRecoveryRequired");
                     if (fleetStop || record.Facts.Any(f => f.Type is "EquipmentFaultRecorded" or "ChamberWorkPaused" or "RobotWaferTransferPaused"))
                     {
@@ -339,6 +357,13 @@ internal sealed class LiveSession : IDisposable
 
     public LiveSession Apply(string action, Intent input, Func<string, string?, LiveSession> create)
     {
+        if(action is "process-pause" or "process-resume")
+            throw new InvalidOperationException("HSMS remote command only.");
+        return ApplyCore(action,input,create);
+    }
+
+    private LiveSession ApplyCore(string action, Intent input, Func<string, string?, LiveSession> create)
+    {
         lock (gate)
         {
             if (disposed || input.RunId != Id || string.IsNullOrWhiteSpace(input.CommandId) || input.CommandId.Length > 120)
@@ -357,9 +382,15 @@ internal sealed class LiveSession : IDisposable
                     throw new InvalidOperationException("Stale session version. Refresh and retry.");
                 if (status is "Completed" or "Stopped" or "Faulted" && action is not ("restart" or "archive" or "restore"))
                     throw new InvalidOperationException("Run has ended.");
+                if (endpoint==null && action is "process-pause" or "process-resume")
+                    throw new InvalidOperationException("Protocol Lab only");
                 switch (action)
                 {
                     case "start" or "resume" or "run-until":
+                        if (config.ProcessControl!=null && clock.State.Get("etch/control") is {} control &&
+                            control.GetProperty("blocked").ValueKind!=JsonValueKind.Null)
+                            throw new InvalidOperationException("Release the held lot first.");
+                        if (ProtocolHold) throw new InvalidOperationException("Send RESUME to the held device first.");
                         if (status == "Running") throw new InvalidOperationException("Already running.");
                         var target = action == "run-until" ? p.GetProperty("until").GetInt64() : horizon;
                         if (target < Time || target > horizon) throw new ArgumentException("Target outside simulation window.");
@@ -386,7 +417,7 @@ internal sealed class LiveSession : IDisposable
                         if (Advance(horizon, action == "step-commit") == null) Drained();
                         else business = Classify(clock, false);
                         break;
-                    case "stop": status = "Stopped"; break;
+                    case "stop": endpoint?.Dispose(); status = "Stopped"; break;
                     case "checkpoint":
                         if (status == "Running") throw new InvalidOperationException("Pause before saving.");
                         var path = Path.Combine(dir, Guid.NewGuid().ToString("N"));
@@ -406,10 +437,11 @@ internal sealed class LiveSession : IDisposable
                         File.WriteAllBytes(Path.Combine(dir, "audit.json"), CanonicalJson.Serialize(evidence.Audit.InvariantReport));
                         File.WriteAllText(Path.Combine(dir, "archive.json"), JsonSerializer.Serialize(new { sequence = clock.CommitSequence, business, hash = CanonicalJson.Hash(clock.State) }));
                         session!.Dispose();
+                        endpoint?.Dispose();
                         status = "Archived";
                         break;
                     default:
-                        if (action is "authorize-recovery" or "clear-fault" or "ack-fault" or "equipment-recover" or "chamber-recover" && (!p.TryGetProperty("confirmed", out var confirmed) ||
+                        if (action is "withdraw-recipe" or "authorize-recovery" or "clear-fault" or "ack-fault" or "equipment-recover" or "chamber-recover" && (!p.TryGetProperty("confirmed", out var confirmed) ||
                             confirmed.ValueKind != JsonValueKind.True || !p.TryGetProperty("operator", out _) ||
                             !p.TryGetProperty("reason", out _)))
                             throw new ArgumentException("Explicit operator, reason and confirmation required.");
@@ -431,6 +463,7 @@ internal sealed class LiveSession : IDisposable
                                 throw new InvalidOperationException(execution.Reason ?? "Domain command rejected.");
                             break;
                         }
+                        if (ProtocolHold && status=="Running") status="Paused";
                         business = Classify(clock, false);
                         break;
                 }
@@ -454,6 +487,7 @@ internal sealed class LiveSession : IDisposable
         lock (gate)
         {
             if (!disposed && status != "Archived") session?.Dispose();
+            endpoint?.Dispose();
             disposed = true;
             history.Dispose();
         }

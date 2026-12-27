@@ -1,0 +1,259 @@
+schemaVersion: 4
+seed: 928
+untilMicroseconds: 5000
+equipment:
+  - id: etch-a
+    recipeIds: ["A","B"]
+    chambers: [{"id":{"value":"ch-a"},"capacity":3,"recipes":[{"recipeId":"A","setupDuration":{"microseconds":24},"processingDuration":{"microseconds":42},"batch":{"minimum":2,"maximum":3,"waitUs":55,"partial":true}},{"recipeId":"B","setupDuration":{"microseconds":24},"processingDuration":{"microseconds":17},"batch":{"minimum":2,"maximum":3,"waitUs":55,"partial":true}}]}]
+    loadPorts: [{"id":{"value":"lp-a"},"accessMode":"Automatic"}]
+    robots: [{"id":{"value":"robot"},"endEffectors":1,"transferDuration":{"microseconds":2}}]
+    modules: []
+  - id: etch-b
+    recipeIds: ["A","B"]
+    chambers: [{"id":{"value":"ch-a"},"capacity":3,"recipes":[{"recipeId":"A","setupDuration":{"microseconds":24},"processingDuration":{"microseconds":42},"batch":{"minimum":2,"maximum":3,"waitUs":55,"partial":true}},{"recipeId":"B","setupDuration":{"microseconds":24},"processingDuration":{"microseconds":17},"batch":{"minimum":2,"maximum":3,"waitUs":55,"partial":true}}]}]
+    loadPorts: [{"id":{"value":"lp-b"},"accessMode":"Automatic"}]
+    robots: [{"id":{"value":"robot"},"endEffectors":1,"transferDuration":{"microseconds":2}}]
+    modules: []
+nodes:
+  - id: stock-node
+    capacity: 2
+  - id: buffer-node
+    capacity: 2
+  - id: etch-a-node
+    capacity: 2
+  - id: etch-b-node
+    capacity: 2
+segments:
+  - id: segment-1
+    from: stock-node
+    to: buffer-node
+    travelMicroseconds: 8
+    capacity: 1
+    zone: shared
+  - id: segment-2
+    from: buffer-node
+    to: etch-a-node
+    travelMicroseconds: 10
+    capacity: 1
+  - id: segment-3
+    from: etch-a-node
+    to: etch-b-node
+    travelMicroseconds: 8
+    capacity: 1
+    zone: shared
+  - id: segment-4
+    from: etch-b-node
+    to: stock-node
+    travelMicroseconds: 8
+    capacity: 1
+zones:
+  - id: shared
+    capacity: 1
+vehicles:
+  - id: oht-1
+    initialNode: stock-node
+  - id: oht-2
+    initialNode: buffer-node
+endpoints:
+  - kind: StockerSlot
+    owner: stock
+    slot: 1
+    node: stock-node
+  - kind: StockerSlot
+    owner: stock
+    slot: 2
+    node: stock-node
+  - kind: BufferSlot
+    owner: buffer
+    slot: 1
+    node: buffer-node
+  - kind: LoadPort
+    owner: lp-a
+    slot: 1
+    node: etch-a-node
+    equipment: etch-a
+  - kind: LoadPort
+    owner: lp-b
+    slot: 1
+    node: etch-b-node
+    equipment: etch-b
+  - kind: StockerSlot
+    owner: stock
+    slot: 3
+    node: stock-node
+  - kind: StockerSlot
+    owner: stock
+    slot: 4
+    node: stock-node
+  - kind: StockerSlot
+    owner: stock
+    slot: 5
+    node: stock-node
+  - kind: StockerSlot
+    owner: stock
+    slot: 6
+    node: stock-node
+carriers:
+  - id: foup-a
+    capacity: 25
+    kind: StockerSlot
+    owner: stock
+    slot: 1
+  - id: foup-b
+    capacity: 25
+    kind: StockerSlot
+    owner: stock
+    slot: 2
+  - id: foup-c
+    capacity: 25
+    kind: StockerSlot
+    owner: stock
+    slot: 3
+  - id: foup-d
+    capacity: 25
+    kind: StockerSlot
+    owner: stock
+    slot: 4
+  - id: foup-e
+    capacity: 25
+    kind: StockerSlot
+    owner: stock
+    slot: 5
+  - id: foup-f
+    capacity: 25
+    kind: StockerSlot
+    owner: stock
+    slot: 6
+wafers:
+  - id: w-a-1
+    kind: CarrierSlot
+    owner: foup-a
+    slot: 1
+  - id: w-a-2
+    kind: CarrierSlot
+    owner: foup-a
+    slot: 2
+  - id: w-a-3
+    kind: CarrierSlot
+    owner: foup-a
+    slot: 3
+  - id: w-b-1
+    kind: CarrierSlot
+    owner: foup-b
+    slot: 1
+  - id: w-b-2
+    kind: CarrierSlot
+    owner: foup-b
+    slot: 2
+  - id: w-c-1
+    kind: CarrierSlot
+    owner: foup-c
+    slot: 1
+  - id: w-d-1
+    kind: CarrierSlot
+    owner: foup-d
+    slot: 1
+  - id: w-d-2
+    kind: CarrierSlot
+    owner: foup-d
+    slot: 2
+  - id: w-e-1
+    kind: CarrierSlot
+    owner: foup-e
+    slot: 1
+  - id: w-e-2
+    kind: CarrierSlot
+    owner: foup-e
+    slot: 2
+  - id: w-e-3
+    kind: CarrierSlot
+    owner: foup-e
+    slot: 3
+  - id: w-f-1
+    kind: CarrierSlot
+    owner: foup-f
+    slot: 1
+  - id: w-f-2
+    kind: CarrierSlot
+    owner: foup-f
+    slot: 2
+routes:
+  - id: route-A
+    revision: 1
+    products: ["product-A"]
+    operations: [{"id":"clean","equipmentGroup":"FAB","recipeId":"A"},{"id":"film","equipmentGroup":"FAB","recipeId":"A"},{"id":"finish","equipmentGroup":"FAB","recipeId":"A"}]
+  - id: route-B
+    revision: 1
+    products: ["product-B"]
+    operations: [{"id":"clean","equipmentGroup":"FAB","recipeId":"B"},{"id":"film","equipmentGroup":"FAB","recipeId":"B"},{"id":"finish","equipmentGroup":"FAB","recipeId":"B"}]
+tools:
+  - group: FAB
+    equipment: etch-a
+    port: lp-a
+  - group: FAB
+    equipment: etch-b
+    port: lp-b
+production:
+  - timeoutMicroseconds: 1000
+    pickupMicroseconds: 2
+    dockMicroseconds: 2
+    completionMicroseconds: 2
+    scheduling: {"policy":"FIFO","limits":[{"from":"clean","to":"film","maxUs":180,"warningPercent":60,"action":"Warn"}],"agingUs":500}
+lots:
+  - id: lot-a
+    product: product-A
+    route: route-A
+    revision: 1
+    priority: 1
+    releaseMicroseconds: 5
+    dueMicroseconds: 850
+    carrier: foup-a
+    wafers: ["w-a-1","w-a-2","w-a-3"]
+  - id: lot-b
+    product: product-B
+    route: route-B
+    revision: 1
+    priority: 2
+    releaseMicroseconds: 5
+    dueMicroseconds: 750
+    carrier: foup-b
+    wafers: ["w-b-1","w-b-2"]
+  - id: lot-c
+    product: product-A
+    route: route-A
+    revision: 1
+    priority: 9
+    releaseMicroseconds: 5
+    dueMicroseconds: 600
+    carrier: foup-c
+    wafers: ["w-c-1"]
+  - id: lot-d
+    product: product-B
+    route: route-B
+    revision: 1
+    priority: 1
+    releaseMicroseconds: 5
+    dueMicroseconds: 370
+    carrier: foup-d
+    wafers: ["w-d-1","w-d-2"]
+  - id: lot-e
+    product: product-A
+    route: route-A
+    revision: 1
+    priority: 2
+    releaseMicroseconds: 5
+    dueMicroseconds: 550
+    carrier: foup-e
+    wafers: ["w-e-1","w-e-2","w-e-3"]
+  - id: lot-f
+    product: product-B
+    route: route-B
+    revision: 1
+    priority: 4
+    releaseMicroseconds: 5
+    dueMicroseconds: 800
+    carrier: foup-f
+    wafers: ["w-f-1","w-f-2"]
+eap:
+  - definition: {"delay":{"microseconds":1},"timeout":{"microseconds":20},"duplicateMessages":false}
+commands: []

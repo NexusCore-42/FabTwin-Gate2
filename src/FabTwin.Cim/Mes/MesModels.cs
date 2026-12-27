@@ -30,6 +30,8 @@ public sealed record ProductionLot(LotDefinition Definition, CarrierLocation Hom
 
 public sealed record MesState(ImmutableArray<RouteDefinition> Routes, ImmutableArray<ProductionLot> Lots)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ScheduleSettings? Scheduling { get; init; }
     public ImmutableArray<OperationVisit> Visits { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ImmutableArray<RecoveryCase>? RecoveryCases { get; init; }
@@ -41,7 +43,11 @@ public sealed record MesState(ImmutableArray<RouteDefinition> Routes, ImmutableA
 
 public sealed record ProductionTransportSettings(SimDuration Timeout, SimDuration PickupDelay, SimDuration DockDelay, SimDuration CompletionDelay);
 public sealed record ConfigureMes(ImmutableArray<RouteDefinition> Routes, ImmutableArray<ProductionTool>? Tools = null,
-    ProductionTransportSettings? Transport = null);
+    ProductionTransportSettings? Transport = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ScheduleSettings? Scheduling { get; init; }
+}
 public sealed record LotAction(string LotId, long? ExpectedVersion = null, string? Reason = null);
 
 public static class MesCommands

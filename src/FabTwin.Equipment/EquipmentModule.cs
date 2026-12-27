@@ -10,7 +10,9 @@ public sealed partial class EquipmentModule : ICommandHandler
     private readonly IMaterialTransitions _material;
     private readonly IEquipmentReportPublisher? _reportPublisher;
     private readonly IJobRecipeValidator? _recipeValidator;
+    public IRecipeAuthority? RecipeAuthority { get; init; }
     private readonly bool _productionMode;
+    public Func<IReadView,string,bool>? StartBlocked { get; init; }
 
     public EquipmentModule(IMaterialTransitions material, IEquipmentReportPublisher? reportPublisher = null,
         IJobRecipeValidator? recipeValidator = null)
@@ -28,7 +30,7 @@ public sealed partial class EquipmentModule : ICommandHandler
         string[] types = [
             EquipmentCommands.Configure, EquipmentCommands.Setup, EquipmentCommands.Start, EquipmentCommands.Finish,
             Acknowledge, EquipmentCommands.Fault, EquipmentCommands.Recover, EquipmentCommands.BeginTransfer,
-            EquipmentCommands.CompleteTransfer, EquipmentCommands.SampleTransfer, EquipmentCommands.ChangeControl, EquipmentCommands.ChangeMaintenance, AdvanceJobCommand,
+            EquipmentCommands.CompleteTransfer, EquipmentCommands.SampleTransfer, OperatorCommand, EquipmentCommands.ChangeControl, EquipmentCommands.ChangeMaintenance, AdvanceJobCommand,
             BehaviorCommands.Join, BehaviorCommands.Evaluate, BehaviorCommands.Sample, BehaviorCommands.FinishSample,
             BehaviorCommands.RecoverSample, BehaviorCommands.Service
         ];
@@ -67,6 +69,7 @@ public sealed partial class EquipmentModule : ICommandHandler
                 case EquipmentCommands.BeginTransfer: BeginTransfer(command, ReadPayload<TransferWafer>(command), view, draft); break;
                 case EquipmentCommands.CompleteTransfer: CompleteTransfer(ReadPayload<FinishWaferTransfer>(command), view, draft); break;
                 case EquipmentCommands.SampleTransfer: SampleTransfer(command, view, draft); break;
+                case OperatorCommand: OperatorAction(ReadPayload<OperatorRequest>(command),view,draft); break;
                 case EquipmentCommands.ChangeControl: ChangeControl(ReadPayload<SetEquipmentControl>(command), view, draft); break;
                 case EquipmentCommands.ChangeMaintenance: ChangeMaintenance(ReadPayload<SetEquipmentMaintenance>(command), view, draft); break;
                 case AdvanceJobCommand: PlanJobStep(command, ReadPayload<AdvanceJob>(command), view, draft); break;
@@ -125,10 +128,17 @@ public sealed partial class EquipmentModule : ICommandHandler
             return "Each robot requires a unique module ID, positive end effector count and positive transfer duration.";
         if (definition.Modules.Any(module => module is null || !Unique(module.Id) || module.Capacity <= 0 ||
             module.Kind is not (WaferLocationKind.BufferSlot or WaferLocationKind.LoadLockSlot or
-                WaferLocationKind.TransferModuleSlot or WaferLocationKind.MetrologyStage or WaferLocationKind.Quarantine)))
+                WaferLocationKind.TransferModuleSlot or WaferLocationKind.MetrologyStage or WaferLocationKind.Quarantine or WaferLocationKind.AlignerSlot)))
             return "Internal storage requires a supported location kind, unique module ID and positive capacity.";
         var stages = definition.Modules.Where(m => m.StageDuration.HasValue).ToArray();
-        if (stages.Length > 0 && (stages.Length != 2 ||
+        var cluster = definition.Robots.Any(r => r.Vacuum);
+        if (cluster && (definition.Robots.Length != 2 || definition.Robots.Count(r => r.Vacuum) != 1 ||
+            definition.Robots.Any(r => r.EndEffectors != 1) || definition.Modules.Length != 3 ||
+            stages.Count(m => m.Kind == WaferLocationKind.AlignerSlot && m.Capacity == 1) != 1 ||
+            definition.Behavior is not null) ||
+            !cluster && definition.Modules.Any(m => m.Kind == WaferLocationKind.AlignerSlot))
+            return "Cluster requires one EFEM and one VTM arm, a timed aligner, buffer and single load lock.";
+        if (stages.Length > 0 && (stages.Length != (cluster ? 3 : 2) ||
             stages.Count(m => m.Kind == WaferLocationKind.LoadLockSlot) != 1 ||
             stages.Count(m => m.Kind == WaferLocationKind.BufferSlot) != 1 ||
             stages.Any(m => m.StageDuration!.Value.Microseconds <= 0) ||
@@ -185,7 +195,7 @@ public sealed partial class EquipmentModule : ICommandHandler
         ScheduleFinish(draft, equipment.Definition.Id, chamber.Definition.Id, work);
     }
 
-    private void Start(CommandEnvelope command, StartProcessing request, IReadView view, ITransitionDraft draft)
+    private void Start(CommandEnvelope command, StartProcessing request, IReadView view, ITransitionDraft draft, RecipeSnapshot? bound = null)
     {
         if (!JobAllowsWork(command, request.Equipment, view, draft))
             return;
@@ -193,6 +203,12 @@ public sealed partial class EquipmentModule : ICommandHandler
             return;
         if (!CanStart(equipment, chamber, draft))
             return;
+        if (equipment.Environment is { } env && (command.Type != AdvanceJobCommand ||
+            env is not { Pressure: Pressure.Vacuum, Door: OpenDoor.Neither, Permit: null }))
+        {
+            draft.Reject("Chamber requires an isolated vacuum and active cluster job.");
+            return;
+        }
         if (!HasProcessCapacity(equipment, chamber, view) ||
             !HasConsumables(equipment, chamber, view, request.Wafers.IsDefault ? 0 : request.Wafers.Length))
         {
@@ -220,7 +236,14 @@ public sealed partial class EquipmentModule : ICommandHandler
             return;
         }
 
-        var duration = FirstProcessingDuration(recipe);
+        if (view.Get(RecipeState.Key) != null && (bound == null || bound.Body.Id != recipe.RecipeId ||
+            bound.Body.Chamber != request.Chamber.Value || bound.Body.Equipment != request.Equipment.Value ||
+            bound.Digest != CanonicalJson.Hash(bound.Body) || !InWindow(recipe,bound.Body.DurationUs)))
+        {
+            draft.Reject("RMS_INVALID_EXECUTION_SNAPSHOT");
+            return;
+        }
+        var duration = EffectiveDuration(recipe,bound);
         var work = new ChamberWork(command.CommandId, 1, ChamberWorkKind.Process, recipe.RecipeId, request.Wafers,
             view.Now + duration, duration, false);
         PublishChamber(draft, EquipmentFacts.ProcessingStarted, equipment.Definition.Id,
@@ -278,6 +301,33 @@ public sealed partial class EquipmentModule : ICommandHandler
             RecordProcess(view, draft, equipment, chamber, work.Wafers.Length);
         }
         ContinueJob(view, draft, request.Equipment, work.OperationId, work.Wafers);
+    }
+
+    public const string OperatorCommand="equipment.operator-hold";
+    public record OperatorRequest(EquipmentId Equipment,bool Pause);
+
+    private void OperatorAction(OperatorRequest request,IReadView view,ITransitionDraft draft)
+    {
+        var id=request.Equipment;
+        var jobs=ReadJobs(view,id);
+        if (!_productionMode || Read(view,id) is not { CanAcceptWork:true, Control:EquipmentControl.Remote } tool ||
+            tool.Environment!=null || jobs.Active is not { } active ||
+            !jobs.ControlJobs.Any(c=>c.Id==active.ControlId && c.Status==ControlJobStatus.Running) ||
+            tool.Chambers.SingleOrDefault(c=>c.Definition.Id==active.Chamber) is not { IsUsable:true,
+                Work:{Kind:ChamberWorkKind.Process} work } chamber || active.Operation!=work.OperationId ||
+            request.Pause==work.IsPaused || work.IsPaused!=work.OperatorHold ||
+            (request.Pause && work.Due<=view.Now) || work.Version==long.MaxValue ||
+            (!request.Pause && (work.Remaining.Microseconds<=0 || work.Remaining.Microseconds>long.MaxValue-view.Now.Microseconds)))
+        {
+            draft.Reject("Operator hold requires a matching active job, healthy remote tool and valid operation.");
+            return;
+        }
+        var next=work with { OperatorHold=request.Pause, IsPaused=request.Pause, Version=work.Version+1,
+            Remaining=request.Pause?TimeLeft(work.Due,view.Now):work.Remaining,
+            Due=request.Pause?work.Due:view.Now+work.Remaining };
+        PublishChamber(draft,request.Pause?EquipmentFacts.WorkPaused:EquipmentFacts.WorkResumed,id,
+            chamber with { Work=next, Processing=request.Pause?ChamberProcessing.Paused:ChamberProcessing.Processing });
+        if(!request.Pause)ScheduleFinish(draft,id,chamber.Definition.Id,next);
     }
 
     private void ChangeControl(SetEquipmentControl request, IReadView view, ITransitionDraft draft)
@@ -365,7 +415,8 @@ public sealed partial class EquipmentModule : ICommandHandler
         return remaining == 0;
     }
 
-    private static SimDuration FirstProcessingDuration(RecipeCapability recipe) =>
+    private static SimDuration EffectiveDuration(RecipeCapability recipe, RecipeSnapshot? bound) =>
+        bound != null ? new SimDuration(bound.Body.DurationUs) :
         recipe.Phases is { } phases ? phases[0].Duration : recipe.ProcessingDuration;
 
     private static void PublishChamber(ITransitionDraft draft, string type, EquipmentId equipment, ChamberState chamber,

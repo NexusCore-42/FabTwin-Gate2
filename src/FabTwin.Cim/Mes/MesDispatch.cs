@@ -35,7 +35,7 @@ public sealed partial class MesModule
         }
 
         var visit = state.Visits.Single(item => item.Id == next.VisitId);
-        var decision = new DispatchDecision($"dispatch/{visit.Id}", FifoDispatch.Version, FifoDispatch.TieBreak, view.Now,
+        var decision = new DispatchDecision($"dispatch/{visit.Id}", state.Scheduling?.Policy ?? FifoDispatch.Version, FifoDispatch.TieBreak, view.Now,
             assessment.Candidates, next);
         Publish(draft, DispatchDecisionFact, visit.Id, decision);
         ChangeVisit(draft, visit with { Status = VisitState.Claimed, Equipment = next.Equipment, Port = next.Port, StartedAt = view.Now });
@@ -47,7 +47,7 @@ public sealed partial class MesModule
             return state with { Waits = CanonicalJson.Deserialize<System.Collections.Immutable.ImmutableArray<DispatchCandidate>>(fact.Payload) };
         var decision = CanonicalJson.Deserialize<DispatchDecision>(fact.Payload);
         if (decision.Selected is not { Rejection: null, Equipment: not null, Port: not null } selected ||
-            selected.VisitId != fact.Subject || decision.PolicyVersion != FifoDispatch.Version ||
+            selected.VisitId != fact.Subject || decision.PolicyVersion != (state.Scheduling?.Policy ?? FifoDispatch.Version) ||
             decision.At != fact.OccurredAt || !decision.Candidates.Contains(selected) ||
             state.Decisions.Any(item => item.Id == decision.Id || item.Selected?.VisitId == selected.VisitId) ||
             !state.Visits.Any(item => item.Id == selected.VisitId && item.Status == VisitState.Ready))

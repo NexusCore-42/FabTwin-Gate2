@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../FabTwin.ProcessControl/FabTwin.ProcessControl.csproj" />
     <ProjectReference Include="../FabTwin.Amhs/FabTwin.Amhs.csproj" />
     <ProjectReference Include="../FabTwin.Cim/FabTwin.Cim.csproj" />
     <ProjectReference Include="../FabTwin.Eap/FabTwin.Eap.csproj" />

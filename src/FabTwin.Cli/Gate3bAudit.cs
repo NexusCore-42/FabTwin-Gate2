@@ -298,6 +298,13 @@ public sealed class Gate3bAudit
 
         if (fact.Type == EquipmentFacts.ProcessingStarted)
         {
+            if (_previous.Get(RecipeState.Key) != null &&
+                (process?.Snapshot is not { } snapshot || snapshot.VisitId != visit?.Id ||
+                 snapshot.ProcessJobId != process.Id || snapshot.ControlJobId != control?.Id ||
+                 snapshot.Body.Equipment != change.Equipment.Value || snapshot.Body.Chamber != chamber.Definition.Id.Value ||
+                 snapshot.Body.Id != work.RecipeId || snapshot.Digest != CanonicalJson.Hash(snapshot.Body) ||
+                 work.Due.Microseconds - fact.OccurredAt.Microseconds != snapshot.Body.DurationUs))
+                issues.Add($"Run '{work.OperationId}' lacks matching frozen recipe evidence.");
             if (!_runs.TryAdd(work.OperationId, new(work.OperationId, change.Equipment, chamber.Definition.Id, work.RecipeId,
                     work.Wafers, fact.OccurredAt, fact.Id.CommitSequence, visit?.Id, control?.Id, process?.Id)))
                 issues.Add($"Processing run '{work.OperationId}' started more than once.");
@@ -370,7 +377,7 @@ public sealed class Gate3bAudit
                 job.Source?.StartedBy != closed.OriginalRequestId || job.Version != closed.EvidenceVersion ||
                 !job.ProcessJobs.Any(p => p.JobId == closed.ProcessJobId && p.Status == ProcessJobStatus.Completed &&
                     SameWafers(p.Processed, closed.WaferIds) && p.ProcessingRuns is { } runs &&
-                    runs.Length == closed.WaferIds.Length && runs.Distinct(StringComparer.Ordinal).Count() == runs.Length &&
+                    runs.Length == (p.Batch == true ? 1 : closed.WaferIds.Length) && runs.Distinct(StringComparer.Ordinal).Count() == runs.Length &&
                     runs.All(id => _runs.TryGetValue(id, out var run) && run.VisitId == closed.VisitId && run.CompletedAt != null)) ||
                 _material.ReadSlotMap(closed.CarrierId) is not { } slots ||
                 !SameWafers(closed.WaferIds, [.. slots.Occupied.Select(s => s.Wafer)]))
@@ -424,7 +431,7 @@ public sealed class Gate3bAudit
              job.Carrier != lot.Definition.Carrier || job.Source?.StartedBy != requestId ||
              !job.ProcessJobs.Any(p => p.JobId == visit.ProcessJobId && p.Status == ProcessJobStatus.Completed &&
                 SameWafers(p.Processed, lot.Definition.Wafers) && p.ProcessingRuns is { } runs &&
-                runs.Length == p.Processed.Length && runs.All(id => _runs.GetValueOrDefault(id)?.VisitId == visit.Id))))
+                runs.Length == (p.Batch == true ? 1 : p.Processed.Length) && runs.All(id => _runs.GetValueOrDefault(id)?.VisitId == visit.Id))))
             issues.Add($"Visit '{visit.Id}' advanced without confirmed Host completion evidence.");
         var expected = prior.Status switch
         {
@@ -725,8 +732,11 @@ public sealed class Gate3bAudit
             .ThenBy(candidate => candidate.Equipment?.Value, StringComparer.Ordinal)
             .ThenBy(candidate => candidate.Port?.Value, StringComparer.Ordinal);
         if (visit is null || decision.Selected != first || decision.At < visit.ReadySince ||
-            !candidates.SequenceEqual(sorted))
-            issues.Add($"Dispatch '{decision.Id}' did not select the first committed eligible FIFO candidate.");
+            decision.PolicyVersion != (before?.Scheduling?.Policy ?? "fifo-v1") ||
+            !candidates.SequenceEqual(before?.Scheduling is { } settings
+                ? settings.Rank(sorted.Where(c => c.Rejection == null)).Concat(sorted.Where(c => c.Rejection != null))
+                : sorted))
+            issues.Add($"Dispatch '{decision.Id}' did not select the first committed eligible RTD candidate.");
         else
             _dispatchWaitTime = checked(_dispatchWaitTime + (decision.At.Microseconds - visit.ReadySince.Microseconds));
     }

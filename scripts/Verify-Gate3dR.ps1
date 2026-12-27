@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param([ValidateRange(1024,65535)][int]$Port=7461,[string]$OutputDirectory,
-    [switch]$IncludeBrowser,[switch]$IncludeSix,[switch]$IncludePerformance,[switch]$IncludeLongRun,[switch]$IncludeHistory,[switch]$SkipBuild)
+    [switch]$IncludeBrowser,[switch]$IncludeSix,[switch]$IncludePerformance,[switch]$IncludeLongRun,[switch]$IncludeHistory,[switch]$SkipBuild,[switch]$ClusterReview)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 if(!$OutputDirectory){$OutputDirectory=Join-Path $root 'artifacts/gate3d-r1'}
@@ -8,9 +8,10 @@ $out=(New-Item -ItemType Directory -Path (Join-Path $OutputDirectory ([guid]::Ne
 Write-Host $out
 $base="http://127.0.0.1:$Port/api"
 $server=$null
+$started=[DateTime]::UtcNow.ToString('o')
 $results=[ordered]@{}
 $exits=[ordered]@{}
-foreach($key in 'manifest','chamber','e10','admission','crossTool','boundaries','integrity','recovery','interlocks','classification','history','historySix','terminal','layouts','isolation','restore','backend','frontend','tests','node','service','faults','invariants','replay','live','browserAB','browserBA','interior','geometry','language','network','performance','full','six','replaySix','compareSix','shutdown'){
+foreach($key in 'manifest','review','chamber','e10','admission','cluster','crossTool','boundaries','integrity','recovery','interlocks','classification','history','historySix','terminal','layouts','isolation','restore','backend','frontend','tests','node','service','faults','invariants','replay','live','browserAB','browserBA','interior','geometry','language','network','performance','full','six','replaySix','compareSix','shutdown'){
     $results[$key]='NOT RUN'
 }
 function Invoke-Verification([string]$name,[scriptblock]$step) {
@@ -30,6 +31,15 @@ try {
     $dll='src/FabTwin.Server/bin/Release/net10.0/FabTwin.Server.dll'
     $results.service='BLOCKED'
     if ([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains $Port) {throw "Port $Port occupied"}
+    if($ClusterReview){
+        $env:FABTWIN_CANDIDATE='Gate 3D.2-R RC01'
+        git status -uall --short > "$out/git-status.txt"
+        dotnet --info > "$out/environment.txt"
+        node --version >> "$out/environment.txt"
+        npm.cmd --version >> "$out/environment.txt"
+        node scripts/CandidateR1.mjs "$out/pre-build.json" . . source
+        if($LASTEXITCODE){throw 'Missing sources'}
+    }
     if(!$SkipBuild){
         Invoke-Verification restore {dotnet restore FabTwin.sln}
         Invoke-Verification backend {dotnet build FabTwin.sln -c Release --no-restore -m:1}
@@ -42,10 +52,24 @@ try {
         $results.tests='FAIL'
         throw 'Incomplete backend test run'
     }
+    if($ClusterReview){
+        Invoke-Verification review {
+            $cases=([xml](Get-Content "$out/results.trx" -Raw)).TestRun.Results.UnitTestResult
+            $matrix=[ordered]@{}
+            foreach($name in 'GateAudit','ChamberAudit','FaultPreservesCustodyUntilVerifiedAndRestoresExactly','StageInvariants','TransferTopology','RecoveryConsistency','LastBlockerResumesOnlyOnce','DurationBoundary'){
+                $hits=@($cases|Where-Object {$_.testName.Contains(".$name(") -or $_.testName.EndsWith(".$name")})
+                $matrix[$name]=$hits.Count
+                if(!$hits.Count -or @($hits|Where-Object outcome -ne 'Passed').Count){throw "Missing or failed test $name"}
+            }
+            if($matrix.GateAudit -ne 10 -or $matrix.ChamberAudit -ne 9 -or $matrix.FaultPreservesCustodyUntilVerifiedAndRestoresExactly -ne 9){throw 'Incomplete original matrix'}
+            $matrix|ConvertTo-Json > "$out/matrix.json"
+            if((Get-Content "$out/pre-build.json" -Raw|ConvertFrom-Json).sourceHash -ne (Get-Content "$out/candidate-manifest.json" -Raw|ConvertFrom-Json).sourceHash){throw 'Build changed source'}
+        }
+    }
     Invoke-Verification chamber {dotnet test tests/FabTwin.Tests -c Release --no-build -m:1 --filter FullyQualifiedName~ChamberRecoveryTests}
     Invoke-Verification e10 {dotnet test tests/FabTwin.Tests -c Release --no-build -m:1 --filter "FullyQualifiedName~HostBoundaryTests|FullyQualifiedName~LiveOperationsTests|FullyQualifiedName~FleetReadinessTests"}
     Invoke-Verification node {npm.cmd --prefix frontend test}
-    $server=Start-Process dotnet -ArgumentList @($dll,'--port',$Port) -WorkingDirectory $root -PassThru -WindowStyle Hidden -RedirectStandardOutput "$out/server.log" -RedirectStandardError "$out/server.err"
+    $server=Start-Process dotnet -ArgumentList @($dll,'--port',$Port,'--root',('"' + $root + '"')) -WorkingDirectory $root -PassThru -WindowStyle Hidden -RedirectStandardOutput "$out/server.log" -RedirectStandardError "$out/server.err"
     $health=$null
     for($i=0;$i -lt 80 -and !$server.HasExited;$i++){
         try {$health=Invoke-RestMethod -NoProxy "$base/health" -TimeoutSec 2;break} catch {Start-Sleep -Milliseconds 250}
@@ -68,6 +92,7 @@ try {
     Invoke-Verification replay {node scripts/Verify-Gate3d.mjs $Port}
     Invoke-Verification live {node scripts/LiveChecks.mjs $Port "$out/live"}
     if($IncludeBrowser){
+        Invoke-Verification cluster {node frontend/scripts/cluster.mjs $Port "$out/cluster"}
         Invoke-Verification crossTool {node frontend/scripts/cross-tool.mjs $Port "$out/cross"}
         Invoke-Verification isolation {node frontend/scripts/scene-isolation.mjs $Port "$out/isolation"}
         Invoke-Verification layouts {node frontend/scripts/live-browser.mjs $Port "$out/layouts"}
@@ -93,7 +118,7 @@ try {
         $id=(Get-Content "$out/long/six.json" -Raw|ConvertFrom-Json).id
         Invoke-Verification terminal {node scripts/Inspect-Six.mjs $Port $id "$out/long"}
         Invoke-Verification replaySix {dotnet $cli gate3b-replay "artifacts/gate3c/sessions/$id/events.jsonl" --report-dir "$out/long/replay"}
-        if($IncludeHistory){Invoke-Verification historySix {node scripts/HistoryR1.mjs $Port "$out/history-six" $id six}}
+        if($IncludeHistory -and (!$ClusterReview -or $IncludePerformance)){Invoke-Verification historySix {node scripts/HistoryR1.mjs $Port "$out/history-six" $id six}}
         Invoke-Verification compareSix {node scripts/Compare-Six.mjs "$out/long"}
     }
     Invoke-Verification integrity {
@@ -120,6 +145,9 @@ try {
         } catch {$failed=$true;Write-Warning "$_"}
     }
     Pop-Location
-    @{gate='Independent review required';port=$Port;failed=$failed;checks=$results;exitCodes=$exits;directory=$out}|ConvertTo-Json -Depth 4|Set-Content "$out/summary.json" -Encoding utf8
+    if($ClusterReview -and $results.integrity -ne 'PASS'){
+        node scripts/CandidateR1.mjs "$out/exit-manifest.json" . . source
+    }
+    @{started=$started;ended=[DateTime]::UtcNow.ToString('o');arguments=$PSBoundParameters;gate='Independent review required';port=$Port;failed=$failed;checks=$results;exitCodes=$exits;directory=$out}|ConvertTo-Json -Depth 4|Set-Content "$out/summary.json" -Encoding utf8
 }
 if($failed){exit 1}

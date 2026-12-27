@@ -1,0 +1,274 @@
+{
+  "status": "PASS WITH RESIDUAL DEBT",
+  "next": "CONDITIONAL GO",
+  "open": [
+    "RC02-013"
+  ],
+  "candidate": "Gate 3D.2-R RC01",
+  "head": "9ed4ad3e6c45d7a6dba9604038e9186dca0efeb0",
+  "branch": "feat/fab-twin-engineering-studio-ui",
+  "sourceHash": "2415e7e514d3681ca25863fe955b3f6e45c024fd4b3c942c9892dc26120af67d",
+  "fileCount": 276,
+  "service": {
+    "status": "ok",
+    "service": "FabTwin.Server",
+    "pid": 41560,
+    "buildId": "7db13a3d-d77f-4a07-a976-e2a0aa54209b",
+    "apiRevision": "3d-r1.2"
+  },
+  "directory": "artifacts/gate3d2-r/rc01/833d767a25d9457dac6ed6e2ae863c44/",
+  "replayDirectory": "artifacts/gate3d/verify-48d5b9a5-d7ad-416c-8d6a-64129ee07453",
+  "started": "2026-12-26T14:32:23.2240109Z",
+  "ended": "2026-12-26T15:04:32.4194612Z",
+  "checks": {
+    "manifest": "PASS",
+    "review": "PASS",
+    "chamber": "PASS",
+    "e10": "PASS",
+    "admission": "PASS",
+    "cluster": "PASS",
+    "crossTool": "PASS",
+    "boundaries": "PASS",
+    "integrity": "PASS",
+    "recovery": "PASS",
+    "interlocks": "PASS",
+    "classification": "PASS",
+    "history": "PASS",
+    "historySix": "NOT RUN",
+    "terminal": "PASS",
+    "layouts": "PASS",
+    "isolation": "PASS",
+    "restore": "PASS",
+    "backend": "PASS",
+    "frontend": "PASS",
+    "tests": "PASS",
+    "node": "PASS",
+    "service": "PASS",
+    "faults": "PASS",
+    "invariants": "PASS",
+    "replay": "PASS",
+    "live": "PASS",
+    "browserAB": "PASS",
+    "browserBA": "PASS",
+    "interior": "PASS",
+    "geometry": "PASS",
+    "language": "PASS",
+    "network": "PASS",
+    "performance": "NOT RUN",
+    "full": "PASS",
+    "six": "PASS",
+    "replaySix": "PASS",
+    "compareSix": "PASS",
+    "shutdown": "PASS"
+  },
+  "backendPassed": 448,
+  "frontendPassed": 28,
+  "subsets": {
+    "GateAudit": 10,
+    "ChamberAudit": 9,
+    "FaultPreservesCustodyUntilVerifiedAndRestoresExactly": 9,
+    "StageInvariants": 15,
+    "TransferTopology": 22,
+    "RecoveryConsistency": 13,
+    "LastBlockerResumesOnlyOnce": 4,
+    "DurationBoundary": 1
+  },
+  "history": {
+    "id": "3b315e3def794ccaa3c90e6a004bf56f",
+    "n": 448,
+    "sequential": 301.36330000000004,
+    "cold": {
+      "commit": 448,
+      "ms": 241.58609999999993,
+      "stateHash": "023d7878047410045f1244df1dbc374834f2b1276178cb8570e61bec7a0166e3",
+      "replayed": 64,
+      "journalEnd": 1369701,
+      "indexBytes": 1209689
+    },
+    "queries": 43,
+    "p50": 11.7183,
+    "p95": 24.41629999999998,
+    "max": 41.38329999999996,
+    "performanceTargetMet": true,
+    "equivalent": true,
+    "isolated": true
+  },
+  "replay": {
+    "single": {
+      "id": "544a47fa2217418dab8224337bd9a732",
+      "hash": "1406184095d0bffe334b0203d7f0ed00292b18bd03ef4ee7266023ad2e032058",
+      "commit": 159,
+      "stateHash": "37ec42862b539110059f70867cd28a671732b8619ada2aa81303b32cc197a2ac",
+      "metrics": {
+        "admittedLotCount": 1,
+        "releasedLotCount": 1,
+        "completedLotCount": 1,
+        "heldLotCount": 0,
+        "failedLotCount": 0,
+        "cancelledLotCount": 0,
+        "wip": 0,
+        "completedWaferCount": 2,
+        "waferThroughputPerVirtualHour": 28800000,
+        "averageLotCycleMicroseconds": 94,
+        "lastLotCompletionMicroseconds": 99,
+        "operationVisitCount": 1,
+        "completedOperationVisitCount": 1,
+        "averageOperationVisitCycleMicroseconds": 94,
+        "linkedProcessingRunCount": 2
+      },
+      "audit": true,
+      "replay": true
+    },
+    "interior": {
+      "id": "4660b41e4a3f449d82b52f46f8f912e5",
+      "hash": "61c64a367001ea2dfdac4a7637b8d1d56478cf7f57269a80196102e5bfb7b111",
+      "commit": 431,
+      "stateHash": "4dcd970b681d7e93ca4f6c65e90c58fe1ce5a662dbd1adf940900d89cf5fccae",
+      "metrics": {
+        "admittedLotCount": 1,
+        "releasedLotCount": 1,
+        "completedLotCount": 1,
+        "heldLotCount": 0,
+        "failedLotCount": 0,
+        "cancelledLotCount": 0,
+        "wip": 0,
+        "completedWaferCount": 2,
+        "waferThroughputPerVirtualHour": 4800000,
+        "averageLotCycleMicroseconds": 504,
+        "lastLotCompletionMicroseconds": 509,
+        "operationVisitCount": 1,
+        "completedOperationVisitCount": 1,
+        "averageOperationVisitCycleMicroseconds": 504,
+        "linkedProcessingRunCount": 2
+      },
+      "audit": true,
+      "replay": true
+    },
+    "cluster": {
+      "id": "bac9108cea254744aad45c9b642f11f7",
+      "hash": "49e0fa1185659f1b75000e9ea168a2383a93d61ad6d55433469ea97b1964ee25",
+      "commit": 475,
+      "stateHash": "fb02f93e8e9eddec99e9cd8527fce1f6628078a065033503e3ee5ee64943220f",
+      "metrics": {
+        "admittedLotCount": 1,
+        "releasedLotCount": 1,
+        "completedLotCount": 1,
+        "heldLotCount": 0,
+        "failedLotCount": 0,
+        "cancelledLotCount": 0,
+        "wip": 0,
+        "completedWaferCount": 2,
+        "waferThroughputPerVirtualHour": 4800000,
+        "averageLotCycleMicroseconds": 552,
+        "lastLotCompletionMicroseconds": 557,
+        "operationVisitCount": 1,
+        "completedOperationVisitCount": 1,
+        "averageOperationVisitCycleMicroseconds": 552,
+        "linkedProcessingRunCount": 2
+      },
+      "audit": true,
+      "replay": true
+    }
+  },
+  "six": {
+    "id": "f2988f613fcc4f42a407186b71e86fc3",
+    "commit": 30874,
+    "bytes": 359113697,
+    "sha256": "58de8a377ce3ee0cd099f0f92fbfaa5513d73dd1c2e67c144ef52fd48cf43e50",
+    "stateHash": "319a3c87c1c317c23faf0d26e8febfc8d0c3b164a7848a2e33dfca3ef36d3bce",
+    "audit": true,
+    "replayAudit": true,
+    "domainMetricsEqual": true,
+    "production": {
+      "admittedLotCount": 6,
+      "releasedLotCount": 6,
+      "completedLotCount": 6,
+      "heldLotCount": 0,
+      "failedLotCount": 0,
+      "cancelledLotCount": 0,
+      "wip": 0,
+      "completedWaferCount": 150,
+      "waferThroughputPerVirtualHour": 33750000,
+      "averageLotCycleMicroseconds": 3968.6666666666665,
+      "lastLotCompletionMicroseconds": 4685,
+      "operationVisitCount": 72,
+      "completedOperationVisitCount": 72,
+      "averageOperationVisitCycleMicroseconds": 330.72222222222223,
+      "linkedProcessingRunCount": 1800
+    }
+  },
+  "terminal": {
+    "id": "353b8c0b711549b7abbefc8ee4a30eb8",
+    "status": "Completed",
+    "stateHash": "fb02f93e8e9eddec99e9cd8527fce1f6628078a065033503e3ee5ee64943220f",
+    "at": 1500,
+    "pending": 0,
+    "commit": 475,
+    "environment": {
+      "door": "Neither",
+      "permit": null,
+      "pressure": "Atmosphere",
+      "version": 36
+    },
+    "robots": [
+      {
+        "definition": {
+          "endEffectors": 1,
+          "id": {
+            "value": "vtm-arm"
+          },
+          "transferDuration": {
+            "microseconds": 18
+          },
+          "vacuum": true
+        },
+        "transfer": null
+      },
+      {
+        "definition": {
+          "endEffectors": 1,
+          "id": {
+            "value": "robot-a"
+          },
+          "transferDuration": {
+            "microseconds": 20
+          }
+        },
+        "transfer": null
+      }
+    ],
+    "waferCount": 3,
+    "slots": [
+      [
+        "wafer-a",
+        "foup-a",
+        5
+      ],
+      [
+        "wafer-a-second",
+        "foup-a",
+        7
+      ],
+      [
+        "wafer-b",
+        "foup-b",
+        5
+      ]
+    ],
+    "reservations": 0,
+    "audit": {
+      "checkedFactBatches": 427,
+      "logistics": {
+        "checkedFactBatches": 427,
+        "passed": true,
+        "violations": []
+      },
+      "observedProcessingCompletions": 2,
+      "observedProcessingStarts": 2,
+      "observedSettlements": 1,
+      "passed": true,
+      "terminalIssues": [],
+      "violations": []
+    }
+  }
+}

@@ -1,0 +1,127 @@
+{
+  "result": "PASS",
+  "head": "9ed4ad3e6c45d7a6dba9604038e9186dca0efeb0",
+  "branch": "feat/fab-twin-engineering-studio-ui",
+  "baseline": "145afa857f9238bf20a64bbd7aa2689201485d55c36364a3ea661a248fa9ca26",
+  "fileCount": 311,
+  "sourceHash": "8f3cee21d1e3884a2caf8e971bb4c7149ae614d3a31cb002e1803e054312379b",
+  "changes": [
+    ".gitignore",
+    "frontend/scripts/protocol.mjs",
+    "frontend/src/live/LiveStudio.tsx",
+    "frontend/src/live/ProtocolPanel.tsx",
+    "frontend/src/live/language.tsx",
+    "frontend/src/live/protocol.css",
+    "scripts/Start-HostSimulator.ps1",
+    "scripts/Start-ProtocolLab.ps1",
+    "scripts/host_simulator.py",
+    "scripts/test_protocol.py",
+    "src/FabTwin.Cli/LiveOperations.cs",
+    "src/FabTwin.Equipment/ClusterEvidence.cs",
+    "src/FabTwin.Equipment/EquipmentBehaviors.cs",
+    "src/FabTwin.Equipment/EquipmentModels.cs",
+    "src/FabTwin.Equipment/EquipmentModule.cs",
+    "src/FabTwin.Equipment/EquipmentResources.cs",
+    "src/FabTwin.Server/FabTwin.Server.csproj",
+    "src/FabTwin.Server/HsmsFrame.cs",
+    "src/FabTwin.Server/LiveSession.cs",
+    "src/FabTwin.Server/Program.cs",
+    "src/FabTwin.Server/ProtocolEndpoint.cs",
+    "src/FabTwin.Server/ProtocolProfile.cs",
+    "src/FabTwin.Server/ProtocolSession.cs",
+    "tests/FabTwin.Tests/Architecture/ProjectGraphTests.cs",
+    "tests/FabTwin.Tests/Integration/ChamberRecoveryTests.cs",
+    "tests/FabTwin.Tests/Integration/ProtocolTests.cs",
+    "tests/FabTwin.Tests/Integration/RecipeTests.cs"
+  ],
+  "backend": {
+    "passed": 482,
+    "failed": 0,
+    "skipped": 0
+  },
+  "frontend": {
+    "passed": 30,
+    "failed": 0,
+    "skipped": 0
+  },
+  "tcp": {
+    "session": "f501a6b74cc242a8869eda6021d65b88",
+    "stateHash": "8f81c979f6efd6748577cb38d1582b213501dbe9e877c28c4726748d77273292",
+    "commits": 183,
+    "audit": {
+      "checkedFactBatches": 122,
+      "logistics": {
+        "checkedFactBatches": 122,
+        "passed": true,
+        "violations": []
+      },
+      "observedProcessingCompletions": 2,
+      "observedProcessingStarts": 2,
+      "observedSettlements": 1,
+      "passed": true,
+      "terminalIssues": [],
+      "violations": []
+    },
+    "historyMatchesReplay": true
+  },
+  "browser": [
+    "Protocol Lab",
+    "Recipe Lab",
+    "Scheduling Lab",
+    "Vacuum Cluster"
+  ],
+  "unverified": [
+    "third-party host",
+    "full SEMI conformance",
+    "T8 expiry",
+    "chamber-specific alarm 3002 wire test"
+  ],
+  "artifactHashes": {
+    "build-release.log": "e983d3b1b5cfa5ba99d11ff323e98f6adf4bc04900741e5366090723c8c57090",
+    "gate5a.trx": "7529978503529cbebc96bc5efccf8968dbd3e2ec10275047c2b31683649ab4d5",
+    "test.log": "96d8d553b5775bc1fb9b55a3d3febdd2bb1e5381a57a10caa5b58a55fbba0b27",
+    "before-tests.log": "1bfd06a7a99ec82f67be5b0b078216737315a4f99d161874278441c5c6868592",
+    "rms-tests.log": "a1d59190703ebd0c94f2710f0f893805204929f545420bc5252192bbb119ba2c",
+    "units.log": "dd082289ff002c5251c00882b404d4605b2530aaaf7e37ae9b06bb6dde4e4e13",
+    "final-tcp.log": "455982ef94e3ae21fb4e5f084c07c103cf19b7d6e5dbc1817d8950d143e3d6a6",
+    "lifecycle.log": "1cf15396d8aa6dcd5cb5104de83ec5d0957196c069e06a3b6b652e0c0432726a",
+    "replay/production-summary.json": "1474fc2a3d485cdd0e93a09a37fad21baeeceb2f0da343550083696c52794b3c",
+    "replay/invariants-report.json": "564ab393d8952f2a8093dd0609fe6f6fcb164919051ba2f0d99600bd3502df1a",
+    "host.log": "3c3d55a57a10e52438d49c6317314ebb161b926c383b19bf3c84d195079d6c74",
+    "launch.log": "48fd1db8e020fadd22e224a1b9de6af8137009e6556a072bdcb27d333beb7768",
+    "combined.log": "0fca069b48e0e09527f402cf847e6a46463d4fc5da89fc1941390db71bd1afd7",
+    "node.log": "e283e68b3243008ee855753c0d77b55e8f588cd81da76b4244c5064db119bb27",
+    "frontend.log": "e124c1cb09efd13c2c3056347f2ab7f968072640ac78964b141ce227da807989",
+    "browser-final.log": "7c90f91c6f171dc752f4b682f36703b1e04542c416c681ea99f840534b35bd46",
+    "cluster.log": "8057a87388f7b66b2ad43f8b147810ea3432451c48da3208334b9e1119198554",
+    "scheduling.log": "39d4e9a8bd1119e6313260824c78ffdb61795c51eb77209236288ceed8416333",
+    "recipes.log": "10640cdee05c1e5ec1ec93b458bc33f8d421e0d50de971dfff3b61483963b7c3",
+    "protocol/alarm.png": "9553f307b31267514ad4e9277c9404f99267dc7e426f749be0d3d9ec5a6ea2c9",
+    "protocol/monitor.png": "23c0b676070b9ba5c317814ca30d0636800857c48e2312a2453b9d69a97f2d3f",
+    "protocol/tool.png": "b1a6a221fbacc39f806629f96846f60fffe548aca7e90c24f7700c1ea6424032",
+    "review-01/before.log": "45d963e80e71c8c78ae373c96f01dda365c66e34db935726bfab79ac4e21ea46",
+    "review-01/after.log": "8062ab9d83a480aa0f0d578e79bed02d75bf0a1dac08cff36e4fdbd1dd8a71d8",
+    "review-01/browser.log": "faa3896455cf6316245657e72660ef74c10a358196f099859e2b0530b04a2f91",
+    "review-01/launch.log": "aabdb2db32b217c250ebf960b59f1b5d1119b1f701b56ea553d98082d40cd9db",
+    "review-01/build-release.log": "6709b4dea25a091c935c287a8d96627cb0442977262a8b52772aaac81519ef8b",
+    "review-01/gate5a.trx": "a66f8dd4eca75bd043cebf17cdee680859e2307c0b459e7116a2d1f51694327f",
+    "review-01/test.log": "c9221f46716d47d7290701eb99cd44774bfbba157cdef1690d1eefa5eb13581b",
+    "review-01/node.log": "26d8324a9603fa6695e55f4481e195e682a68bd1257ca3c61ca95f07c585da35",
+    "review-01/replay/production-summary.json": "38debc56488f5c2d3e56036eebb86d35c8b3b81057295c7123b49b16aa90e451",
+    "review-01/replay/invariants-report.json": "564ab393d8952f2a8093dd0609fe6f6fcb164919051ba2f0d99600bd3502df1a",
+    "review-01/candidate-manifest.json": "68eff371b73963ebb0aa0e8493430a8bd00583c61ebb11f805542a6a17325745"
+  },
+  "review": {
+    "initial": "62332f8ce10ea49ecd7fb7210d7c0d12c044156ba0885b8a1d14afa7ab76657a",
+    "first": "PASS WITH KNOWN LIMITATIONS",
+    "second": "PASS",
+    "closed": [
+      "G4B-01",
+      "G5A-01"
+    ],
+    "manifest": "artifacts/gate5a/review-01/candidate-manifest.json",
+    "eventsMatched": 5,
+    "totalReportsChecked": 30,
+    "mandatoryOpen": 0
+  }
+}

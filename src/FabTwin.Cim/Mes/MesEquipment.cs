@@ -193,7 +193,7 @@ public sealed partial class MesModule
             process.CreatedBy != $"host/{visit.Id}/{VisitState.CreatingProcessJob}" ||
             job.Source?.CreatedBy != $"host/{visit.Id}/{VisitState.CreatingControlJob}" ||
             job.Source.StartedBy != $"host/{visit.Id}/{VisitState.StartingJob}" ||
-            job.Runs.Length != lot.Definition.Wafers.Length ||
+            job.Runs.Length != (state.Scheduling?.Capabilities.Any(c => c.Tool == visit.Equipment?.Value && c.Recipe == recipe && c.Maximum > 1) == true ? 1 : lot.Definition.Wafers.Length) ||
             !SameMembers(lot.Definition.Wafers, process.Processed) || job.Runs.IsDefaultOrEmpty ||
             job.Runs.Distinct(StringComparer.Ordinal).Count() != job.Runs.Length)
             return "Device job completion does not identify all required wafers and the selected recipe.";

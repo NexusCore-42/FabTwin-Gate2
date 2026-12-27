@@ -1,0 +1,184 @@
+{
+  "sourceHash": "d2b490d6d9d7a989c4ea216c511b98def9265173f1b2a22a6a2327db06b04f2f",
+  "head": "9ed4ad3e6c45d7a6dba9604038e9186dca0efeb0",
+  "backend": {
+    "passed": 492,
+    "failed": 0,
+    "skipped": 0
+  },
+  "frontend": {
+    "passed": 32,
+    "failed": 0,
+    "skipped": 0
+  },
+  "outcome": {
+    "Off": {
+      "stateHash": "b475173231a0289967880e1423a117969526c8cfa78b1348137f06508f424dc7",
+      "classification": "completed",
+      "commit": 491,
+      "k": {
+        "Processed": 25,
+        "Measured": 25,
+        "Valid": 25,
+        "Invalid": 0,
+        "Unmeasured": 0,
+        "Mean": 103.004708,
+        "MAE": 3.00902,
+        "RMSE": 3.511509028494729,
+        "Std dev": 1.8547308575909336,
+        "Range": 6.021000000000001,
+        "OOC": 20,
+        "OOS": 5,
+        "Pass %": 80,
+        "Max error": 5.967100000000002,
+        "Adjustments": 0,
+        "Saturation": 0
+      },
+      "rules": {
+        "I": 20,
+        "Trend6": 9,
+        "Side8": 17,
+        "Spec": 5
+      },
+      "finalRF": 100
+    },
+    "MonitorOnly": {
+      "stateHash": "632f160a1e544baceae9cf73b83db84be8e9fee6ba57a0a4b22994b1e343a323",
+      "classification": "completed",
+      "commit": 491,
+      "k": {
+        "Processed": 25,
+        "Measured": 25,
+        "Valid": 25,
+        "Invalid": 0,
+        "Unmeasured": 0,
+        "Mean": 103.004708,
+        "MAE": 3.00902,
+        "RMSE": 3.511509028494729,
+        "Std dev": 1.8547308575909336,
+        "Range": 6.021000000000001,
+        "OOC": 20,
+        "OOS": 5,
+        "Pass %": 80,
+        "Max error": 5.967100000000002,
+        "Adjustments": 0,
+        "Saturation": 0
+      },
+      "rules": {
+        "I": 20,
+        "Trend6": 9,
+        "Side8": 17,
+        "Spec": 5
+      },
+      "finalRF": 100
+    },
+    "Auto": {
+      "stateHash": "7031e5d303f78af915dd7c95df3ef683499b223804e402881dc48b797af6dc70",
+      "classification": "completed",
+      "commit": 491,
+      "k": {
+        "Processed": 25,
+        "Measured": 25,
+        "Valid": 25,
+        "Invalid": 0,
+        "Unmeasured": 0,
+        "Mean": 100.45958399999998,
+        "MAE": 0.46389599999999914,
+        "RMSE": 0.5029396671570051,
+        "Std dev": 0.2084937442706607,
+        "Range": 0.8969000000000023,
+        "OOC": 17,
+        "OOS": 0,
+        "Pass %": 100,
+        "Max error": 0.8430000000000035,
+        "Adjustments": 24,
+        "Saturation": 0
+      },
+      "rules": {
+        "Side8": 17
+      },
+      "finalRF": 88.955
+    },
+    "Repeat": {
+      "stateHash": "7031e5d303f78af915dd7c95df3ef683499b223804e402881dc48b797af6dc70",
+      "classification": "completed",
+      "commit": 491,
+      "k": {
+        "Processed": 25,
+        "Measured": 25,
+        "Valid": 25,
+        "Invalid": 0,
+        "Unmeasured": 0,
+        "Mean": 100.45958399999998,
+        "MAE": 0.46389599999999914,
+        "RMSE": 0.5029396671570051,
+        "Std dev": 0.2084937442706607,
+        "Range": 0.8969000000000023,
+        "OOC": 17,
+        "OOS": 0,
+        "Pass %": 100,
+        "Max error": 0.8430000000000035,
+        "Adjustments": 24,
+        "Saturation": 0
+      },
+      "rules": {
+        "Side8": 17
+      },
+      "finalRF": 88.955
+    },
+    "replay": {
+      "stateHash": "7031e5d303f78af915dd7c95df3ef683499b223804e402881dc48b797af6dc70",
+      "classification": "completed",
+      "commit": 491,
+      "k": {
+        "Processed": 25,
+        "Measured": 25,
+        "Valid": 25,
+        "Invalid": 0,
+        "Unmeasured": 0,
+        "Mean": 100.45958399999998,
+        "MAE": 0.46389599999999914,
+        "RMSE": 0.5029396671570051,
+        "Std dev": 0.2084937442706607,
+        "Range": 0.8969000000000023,
+        "OOC": 17,
+        "OOS": 0,
+        "Pass %": 100,
+        "Max error": 0.8430000000000035,
+        "Adjustments": 24,
+        "Saturation": 0
+      },
+      "rules": {
+        "Side8": 17
+      },
+      "finalRF": 88.955
+    },
+    "Fdc": {
+      "stateHash": "957768ef066b9720578df2637a389daeb6157147d0523288924d58b1b29188ce",
+      "classification": "completed",
+      "commit": 225,
+      "k": {
+        "Processed": 6,
+        "Measured": 6,
+        "Valid": 6,
+        "Invalid": 0,
+        "Unmeasured": 0,
+        "Mean": 100.00091666666667,
+        "MAE": 0.09511666666666703,
+        "RMSE": 0.10772775098985939,
+        "Std dev": 0.11800556625289522,
+        "Range": 0.3036999999999921,
+        "OOC": 0,
+        "OOS": 0,
+        "Pass %": 100,
+        "Max error": 0.17419999999999902,
+        "Adjustments": 0,
+        "Saturation": 0
+      },
+      "rules": {},
+      "finalRF": 100
+    }
+  },
+  "repeatBytes": true,
+  "browserFdc": "33909ce6a5964a22a27438b4b468eeb6"
+}

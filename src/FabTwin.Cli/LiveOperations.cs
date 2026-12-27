@@ -100,6 +100,14 @@ public static class LiveOperations
         var times = scenario.Mes.Transport ?? throw new ArgumentException("Missing transport settings.");
         switch (action)
         {
+            case "process-inject":
+                if (scenario.ProcessControl==null || trigger!="immediate")throw new ArgumentException("No active process profile");
+                return Send(FabTwin.ProcessControl.EtchModule.Inject,FabTwin.ProcessControl.EtchState.Key,
+                    new FabTwin.ProcessControl.EtchInjection(Require("kind")));
+            case "withdraw-recipe":
+                if (scenario.Rms == null || trigger!="immediate") throw new ArgumentException("No live RMS catalog.");
+                return Send(FabTwin.ProcessControl.RecipeModule.Withdraw, RecipeState.Key,
+                    new WithdrawRecipe(Require("recipeId"),checked((int)Number("revision")),Require("digest"),actor,Reason()));
             case "admit-material":
                 var bay = Destination();
                 if (!ReceivingBays(state).Contains(bay))
@@ -167,6 +175,10 @@ public static class LiveOperations
             case "chamber-fault":
                 ChamberId? chamber = action == "chamber-fault" ? new(Require("chamberId")) : null;
                 return Send(EquipmentCommands.Fault, equipment.Value, new SetFault(equipment, chamber, Reason()));
+            case "process-pause":
+            case "process-resume":
+                return Send(EquipmentModule.OperatorCommand,Require("equipmentId"),
+                    new EquipmentModule.OperatorRequest(equipment,action=="process-pause"));
             case "equipment-local":
             case "equipment-remote":
                 return Send(EquipmentCommands.ChangeControl, Require("equipmentId"), new SetEquipmentControl(equipment,

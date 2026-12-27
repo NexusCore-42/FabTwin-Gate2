@@ -73,7 +73,7 @@ public sealed partial class EapModule
                 !job.ProcessJobs.IsDefaultOrEmpty && job.ProcessJobs.All(p => p.Status == ProcessJobStatus.Completed &&
                 !p.Wafers.IsDefaultOrEmpty && p.Wafers.Length == p.Processed.Length &&
                 p.Wafers.ToHashSet().SetEquals(p.Processed) && p.ProcessingRuns is { } runs &&
-                runs.Distinct(StringComparer.Ordinal).Count() == p.Wafers.Length && runs.Length == p.Wafers.Length);
+                runs.Distinct(StringComparer.Ordinal).Count() == runs.Length && runs.Length == (p.Batch == true ? 1 : p.Wafers.Length));
             var interval = (host.Link.CheckBudget ?? DefaultBudget).Interval;
             bool retry = !superseded && (response is null || confirmed && job?.Status == ControlJobStatus.Running) &&
                 monitor.Number < monitor.Maximum && monitor.Until.Microseconds - view.Now.Microseconds > interval.Microseconds;

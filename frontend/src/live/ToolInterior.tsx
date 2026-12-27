@@ -8,7 +8,7 @@ import "./interior.css"
 type Stations=ReturnType<typeof toolStations>
 type Station=Stations[number]
 const steel=0x849ab4, blue=0x2969d8, white=0xf6faff, dark=0x31496b, teal=0x00a98c
-const title:Record<string,string>={LoadPort:"Load Port",BufferSlot:"Buffer",LoadLockSlot:"Load Lock",
+const title:Record<string,string>={LoadPort:"Load Port",BufferSlot:"Buffer",LoadLockSlot:"Load Lock",AlignerSlot:"Aligner",
   RobotEndEffector:"EFEM · Robot",ChamberSlot:"Chamber"}
 function height(s:Station,slot:number){
   if(s.kind==="LoadPort")return .94+.058*(slot-1)
@@ -66,12 +66,17 @@ function mount(canvas:HTMLCanvasElement,select:(key:string)=>void){
   function update({stations,selection,time,rate,identity}:View){
     const meshes:{mesh:THREE.Mesh;resource:string;slot:number;id:string}[]=[]
     const forksInScene:THREE.Mesh[]=[]
+    const blades:{robot:string;resource:string;forks:THREE.Mesh[]}[]=[]
     const transform=(m:THREE.Mesh)=>({
       world:m.getWorldPosition(new THREE.Vector3()).toArray(),
       rotation:m.getWorldQuaternion(new THREE.Quaternion()).toArray()
     })
     Object.defineProperty(canvas,"inspectWaferScene",{configurable:true,value:()=>({
-      ...identity,forks:forksInScene.map(transform),
+      ...identity,blades:blades.map(({robot,resource,forks})=>{
+        // Center between the two fork tines, 0.36 beyond their centers and 0.028 above.
+        const a=forks.map(m=>m.localToWorld(new THREE.Vector3(arm.blade-.66,.028,0).divide(m.scale)))
+        return {robot,resource,anchor:a[0].lerp(a[1],.5).toArray()}
+      }),forks:forksInScene.map(transform),
       wafers:meshes.map(({mesh,resource,slot,id})=>({
         id,resource,slot,uuid:mesh.uuid,visible:mesh.visible&&body.visible&&mesh.parent===body,
         parent:mesh.parent?.uuid,...transform(mesh)
@@ -82,21 +87,45 @@ function mount(canvas:HTMLCanvasElement,select:(key:string)=>void){
     targets.length=0
     const animate:Array<(time:number)=>void>=[]
     const docks=stations.filter(s=>s.kind!=="RobotEndEffector")
-    const angles=new Map(docks.map((s,i)=>[s,Math.PI*.87+Math.PI*1.26*i/Math.max(1,docks.length-1)]))
-    function point(s:Station,slot:number){return dock(angles.get(s)!,height(s,slot))}
+    const lock=stations.find(s=>s.environment)?.environment
+    const angles=new Map(docks.map((s,i)=>[s,Math.PI*(.87+1.26*i/Math.max(1,docks.length-1))]))
+    if(lock){
+      const ports=docks.filter(s=>s.kind==="LoadPort"),chambers=docks.filter(s=>s.kind==="ChamberSlot")
+      for(const s of docks){
+        const angle=s.kind==="LoadPort" ? .91-.24*(ports.length-1-ports.indexOf(s)):
+          s.kind==="BufferSlot"?1.2:s.kind==="AlignerSlot"?1.52:s.kind==="LoadLockSlot"?0:
+          chambers.length===1?1.65:1.43+.68*chambers.indexOf(s)/(chambers.length-1)
+        angles.set(s,Math.PI*angle)
+      }
+    }
+    // World-space docks. Solve each arm about its own pivot, sharing the same lock center.
+    const origin=(s:Station)=>lock?(s.kind==="ChamberSlot"?arm.reach:-arm.reach):0
+    body.scale.setScalar(lock ? .59 : 1)
+    function point(s:Station,slot:number){
+      const p=dock(angles.get(s)!,height(s,slot))
+      return {...p,x:p.x+origin(s)}
+    }
     function endpoint(p:NonNullable<Station["motion"]>["source"]){
       if(!p)return
       const s=docks.find(s=>p.kind==="CarrierSlot"?s.carrier===p.owner:s.kind===p.kind&&s.name===p.position)
       return s&&point(s,p.slot)
     }
     const wafer=(id:string,p:Point)=>part(id,p.x,p.y,p.z,1.2,.018,1.2,id===selection?0xffb729:teal,true)
-    part("",0,-.11,-.95,9.98,.25,7.15,steel)
-    part("",0,.035,-.95,9.88,.08,7.04,white)
+    part("",0,-.11,-.95,lock?16.8:9.98,.25,7.15,steel)
+    part("",0,.035,-.95,lock?16.7:9.88,.08,7.04,white)
+    if(lock){
+      part("",-4,.09,-.95,8,.04,6.95,0xd7eafa)
+      part("",4,.09,-.95,8,.04,6.95,0xd4eee9)
+      for(const side of [-1,1]){
+        const open=lock.door===(side<0?"Atmospheric":"Vacuum")
+        part(docks.find(s=>s.environment)!.key,side*.94,open?1.91:1.12,0,.095,.72,1.52,open?teal:dark)
+      }
+    }
     for(const s of docks){
       const angle=angles.get(s)!,key=s.key
       const at=(side:number,y:number,depth:number,w:number,h:number,d:number,c:number,round=false,k=key)=>{
         const center=dock(angle,y,arm.reach+depth)
-        const mesh=part(k,center.x-side*Math.sin(angle),y,center.z+side*Math.cos(angle),w,h,d,c,round)
+        const mesh=part(k,origin(s)+center.x-side*Math.sin(angle),y,center.z+side*Math.cos(angle),w,h,d,c,round)
         mesh.rotation.y=-angle-Math.PI/2
         return mesh
       }
@@ -163,9 +192,12 @@ function mount(canvas:HTMLCanvasElement,select:(key:string)=>void){
       const wrist=part(key,0,0,0,.265,.115,.265,dark,true)
       const forks=[-1,1].map(()=>part(key,0,0,0,1.33,.032,.078,steel))
       const wafers=r.wafers.filter(w=>w.id.value===r.motion?.wafer).map(w=>({id:w.id.value,mesh:wafer(w.id.value,{x:0,y:0,z:0})}))
+      blades.push({robot:r.name,resource:key,forks})
       forksInScene.push(...forks)
       for(const w of wafers)meshes.push({...w,resource:key,slot:r.wafers.find(item=>item.id.value===w.id)!.location.slot})
-      const from=endpoint(r.motion?.source),to=endpoint(r.motion?.destination)
+      const offset=lock?(r.vacuum?arm.reach:-arm.reach):i*1.6
+      const local=(p?:Point)=>p&&({...p,x:p.x-offset})
+      const from=local(endpoint(r.motion?.source)),to=local(endpoint(r.motion?.destination))
       const rest=dock(-Math.PI/2,1.08,arm.retracted)
       const clock=r.animation
       const pose=(now:number)=>{
@@ -174,7 +206,6 @@ function mount(canvas:HTMLCanvasElement,select:(key:string)=>void){
         const f=clock?fraction(clock,r.motion?.sampled?time:now):0
         const {p,q,tip,shoulder,elbow,wrist:turn}=moving?transferPose(from!,to!,f):transferPose(rest,rest,.5)
         const y=tip.y
-        const offset=i*1.6
         base.position.x=offset
         post.scale.y=y-.63
         post.position.set(offset,.42+post.scale.y/2,0)
@@ -195,17 +226,17 @@ function mount(canvas:HTMLCanvasElement,select:(key:string)=>void){
           if(moving)mesh.position.set(offset+tip.x,y,tip.z)
         }
         if(moving)canvas.dataset.transfer=String(f)
-        else delete canvas.dataset.transfer
+        else if(!stations.some(s=>s.motion))delete canvas.dataset.transfer
       }
       animate.push(pose)
     }
     const start=performance.now()
     const clocks=stations.flatMap(s=>s.animation&&!s.animation.paused&&!s.motion?.sampled?[s.animation.due]:[])
     function render(){
-      const now=time+(performance.now()-start)*rate/1000
+      const now=lock?time:time+(performance.now()-start)*rate/1000
       for(const move of animate)move(now)
       paint()
-      if(rate>0&&clocks.some(due=>now<due))raf=requestAnimationFrame(render)
+      if(!lock&&rate>0&&clocks.some(due=>now<due))raf=requestAnimationFrame(render)
     }
     render()
   }
@@ -238,12 +269,22 @@ export default function ToolInterior({model,id,selection,select,rate,session,run
   const time=model.replay.time
   const active=stations.find(s=>s.animation)
   const move=active?.motion
+  const tool=model.equipment.find(e=>e.definition.id.value===id)
+  const lock=tool?.environment
+  const verify=tool?.robots.some(r=>r.transfer?.custodyUnverified)
   const route=(p:NonNullable<Station["motion"]>["source"])=>p?(p.position||p.owner)+" · "+p.slot:"—"
   useEffect(()=>scene.current?.update({stations:JSON.parse(signature),selection,time,rate,identity:{session,run,scenario,commit,equipment:id}}),[signature,selection,time,rate,session,run,scenario,commit,id])
   if(!available)return <div className="ls-empty">{t("No tool evidence")}</div>
   return <div className="tool-interior" data-tool={id}>
     <div className="tool-stage"><canvas ref={canvas} aria-label={id}/>
-      <span>{t("Schematic layout")} · {t("Serial arm · no vacuum, door or collision model")} · {t("Committed locations")} #{model.replay.sequence}</span>
+      {lock?<div className="cluster-state" data-permit={lock.permit?.operation} data-unverified={!!verify} data-pressure={lock.pressure} data-door={lock.door}>
+        <b>LL · {t(lock.pressure)}</b>
+        <span>{t(lock.door==="Neither"?"Doors closed":lock.door==="Vacuum"?"Vacuum door open":"Atmospheric door open")}</span>
+        {verify?<strong>{t("Verify wafer custody before acknowledgment")}</strong>:
+          lock.permit?<span title={lock.permit.reservationId}>{t("Transfer permit")} · {lock.permit.robot.value} → {lock.permit.wafer.value}</span>:
+          (lock.pressure==="Pumping"||lock.pressure==="Venting")&&<strong>{t("Pressure interlock")}</strong>}
+        <small>#{commit}</small>
+      </div>:<span>{t("Schematic layout")} · {t("Serial arm · no vacuum, door or collision model")} · {t("Committed locations")} #{model.replay.sequence}</span>}
       {active?.animation&&<div className="tool-operation">
         <strong>{active.name} · {t(active.animation.label)}</strong>
         {move?<span>{move.wafer}　{route(move.source)} → {route(move.destination)}</span>:
@@ -251,11 +292,11 @@ export default function ToolInterior({model,id,selection,select,rate,session,run
         <b>{Math.round(fraction(active.animation,time)*100)}%</b>
       </div>}</div>
     <div className="tool-stations">{stations.map(s=>{
-      const module=s.kind==="BufferSlot"||s.kind==="LoadLockSlot"
+      const module=s.kind==="AlignerSlot"||s.kind==="BufferSlot"||s.kind==="LoadLockSlot"
       const clock=s.animation
       return <section key={s.key} data-station={s.key}>
         <button aria-pressed={selection===s.key} onClick={()=>select(s.key)}>
-          {t(title[s.kind])} · {s.name}</button>
+          {t(s.vacuum?"VTM · Robot":title[s.kind])} · {s.name}</button>
         <small data-condition={s.status}>{t(s.status)} · {t("Wafers")} {s.wafers.length}{module?"/"+s.capacity:""}</small>
         {clock&&<small data-phase={clock.label}>{t(clock.label)} · {clock.paused?clock.remaining:Math.max(0,clock.due-time)} µs</small>}
         {s.carrier&&<button onClick={()=>select(s.carrier!)}>{s.carrier}</button>}
